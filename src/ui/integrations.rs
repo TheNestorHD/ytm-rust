@@ -218,30 +218,37 @@ impl App {
         let web_remotes = self.plugins.web_remote_handles();
         for remote in &web_remotes {
             use crate::plugins::WebCommand;
-            for command in remote.drain() {
-                match command {
-                    WebCommand::Toggle => self.toggle(),
-                    WebCommand::Next => self.next(),
-                    WebCommand::Previous => self.prev(),
-                    WebCommand::Volume(value) => self.audio.set_volume(value),
+            for (command, receipt) in remote.drain() {
+                let outcome = match command {
+                    WebCommand::Toggle => {
+                        if self.current().is_none() { "no_track" } else { self.toggle(); "requested" }
+                    }
+                    WebCommand::Next => { self.next(); "requested" }
+                    WebCommand::Previous => { self.prev(); "requested" }
+                    WebCommand::Volume(value) => { self.audio.set_volume(value); "requested" }
                     WebCommand::Seek { id, position_ms } => {
-                        if self.playing_id() == Some(id.as_str()) {
-                            let duration = self.audio.status.duration_ms.load(Ordering::Relaxed);
-                            if duration > 0 {
-                                self.apply(super::Action::Seek(position_ms.min(duration) as f32 / 1000.0));
-                            }
-                        }
+                        let duration = self.audio.status.duration_ms.load(Ordering::Relaxed);
+                        if self.playing_id() == Some(id.as_str()) && duration > 0 {
+                            self.apply(super::Action::Seek(position_ms.min(duration) as f32 / 1000.0));
+                            "requested"
+                        } else { "stale_track" }
                     }
                     WebCommand::Like { id } => {
                         if self.playing_id() == Some(id.as_str()) {
                             if let Some(action) = self.heard_like_action(!self.heard_liked()) {
                                 self.apply(action);
-                            }
-                        }
+                                "requested"
+                            } else { "unavailable" }
+                        } else { "stale_track" }
                     }
-                    WebCommand::Shuffle => self.toggle_shuffle(),
+                    WebCommand::Shuffle => {
+                        if self.jam.guest() { "host_only" } else { self.toggle_shuffle(); "requested" }
+                    }
                     WebCommand::Repeat => {
-                        if !self.jam.guest() { self.queue.repeat = self.queue.repeat.next(); }
+                        if self.jam.guest() { "host_only" } else {
+                            self.queue.repeat = self.queue.repeat.next();
+                            "requested"
+                        }
                     }
                     WebCommand::Search { query } => {
                         if let Some(ticket) = remote.begin_search(&query) {
@@ -258,17 +265,26 @@ impl App {
                                 };
                                 remote.finish_search(ticket, result);
                             });
-                        }
+                            "search_started"
+                        } else { "busy" }
                     }
                     WebCommand::Select { ticket, id, enqueue } => {
-                        if let Some(track) = remote.result_track(ticket, &id) {
-                            if !self.hide_explicit || !track.explicit {
-                                if enqueue { self.apply(super::Action::Enqueue(track)); }
-                                else { self.play_linked(track); }
+                        match remote.result_track(ticket, &id) {
+                            None => "stale_result",
+                            Some(track) if self.hide_explicit && track.explicit => "blocked",
+                            Some(track) if enqueue => {
+                                let before = self.queue.entries.len();
+                                let guest = self.jam.guest();
+                                self.apply(super::Action::Enqueue(track));
+                                if guest { "host_requested" }
+                                else if self.queue.entries.len() > before { "queued" }
+                                else { "unconfirmed" }
                             }
+                            Some(track) => { self.play_linked(track); "requested" }
                         }
                     }
-                }
+                };
+                let _ = receipt.try_send(outcome);
             }
         }
         let track = self.playing_track().map(crate::plugins::TrackInfo::from_track);

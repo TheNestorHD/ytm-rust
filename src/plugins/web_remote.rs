@@ -156,7 +156,7 @@ struct State {
 
 struct Shared {
     state: Mutex<State>,
-    tx: Sender<(Instant, Command)>,
+    tx: Sender<(Instant, Command, Sender<&'static str>)>,
     stop: Arc<AtomicBool>,
     owner_stop: Arc<AtomicBool>,
 }
@@ -182,15 +182,18 @@ impl Shared {
 pub struct Handle {
     pairing: Pairing,
     shared: Arc<Shared>,
-    rx: Receiver<(Instant, Command)>,
+    rx: Receiver<(Instant, Command, Sender<&'static str>)>,
 }
 
 impl Handle {
     pub fn pairing(&self) -> &Pairing { &self.pairing }
 
-    pub fn drain(&self) -> Vec<Command> {
+    pub fn drain(&self) -> Vec<(Command, Sender<&'static str>)> {
         if self.shared.stopped() { return vec![]; }
-        self.rx.try_iter().take(8).filter_map(|(at, command)| (at.elapsed() <= COMMAND_TTL).then_some(command)).collect()
+        self.rx.try_iter().take(8).filter_map(|(at, command, receipt)| {
+            if at.elapsed() <= COMMAND_TTL { Some((command, receipt)) }
+            else { let _ = receipt.try_send("expired"); None }
+        }).collect()
     }
 
     pub fn publish(&self, player: PlayerState) {
@@ -390,10 +393,15 @@ fn serve(stream: &mut TcpStream, host: &str, token: &str, shared: &Shared) -> st
         },
         Route::Command => {
             let Some(cmd) = command(&data[body..body + request.length]) else { return respond(stream, "400 Bad Request", "application/json", r#"{"error":"invalid command"}"#); };
-            if shared.tx.try_send((Instant::now(), cmd)).is_err() {
+            let (receipt, result) = bounded(1);
+            if shared.tx.try_send((Instant::now(), cmd, receipt)).is_err() {
                 return respond(stream, "429 Too Many Requests", "application/json", r#"{"error":"busy"}"#);
             }
-            respond(stream, "202 Accepted", "application/json", r#"{"accepted":true}"#)
+            // Receipt means the app handled the action, not merely that HTTP queued it.
+            // Playback/seek may still be asynchronous; report requested rather than played.
+            let outcome = result.recv_timeout(Duration::from_millis(1400)).unwrap_or("unconfirmed");
+            let body = serde_json::json!({"outcome": outcome}).to_string();
+            respond(stream, "200 OK", "application/json", &body)
         }
     }
 }
@@ -447,8 +455,23 @@ mod tests {
         };
         assert!(request("GET", "/api/state", "wrong", "").starts_with("HTTP/1.1 403"));
         assert!(request("GET", "/api/state", token, "").starts_with("HTTP/1.1 200"));
-        assert!(request("POST", "/api/command", token, r#"{"cmd":"toggle"}"#).starts_with("HTTP/1.1 202"));
-        assert!(matches!(handle.drain().as_slice(), [Command::Toggle]));
+        thread::scope(|scope| {
+            let request = &request;
+            let pending = scope.spawn(move || request("POST", "/api/command", token, r#"{"cmd":"toggle"}"#));
+            let start = Instant::now();
+            loop {
+                if let Some((command, receipt)) = handle.drain().into_iter().next() {
+                    assert!(matches!(command, Command::Toggle));
+                    receipt.send("requested").unwrap();
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(1));
+                thread::sleep(Duration::from_millis(10));
+            }
+            let response = pending.join().unwrap();
+            assert!(response.starts_with("HTTP/1.1 200"));
+            assert!(response.contains("requested"));
+        });
         let ticket = handle.begin_search("example").unwrap();
         assert!(handle.begin_search("second").is_none());
         handle.finish_search(ticket, Ok(vec![Track { id: "song123".into(), title: "Example".into(), ..Default::default() }]));
