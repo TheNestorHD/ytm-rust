@@ -1,8 +1,7 @@
 # Local Lua plugins — experimental API v1
 
 Lua 5.4 is statically built with mlua's vendored feature. No external Lua installation,
-browser, or additional process is required. Plugins are experimental and disabled on
-every launch; there is no automatic execution or installation from the internet.
+browser, or additional process is required. Plugins are experimental and disabled by default; optional autostart requires explicit approval of the exact source (revision 2). There is no automatic installation from the internet.
 
 ## Install and test
 
@@ -94,12 +93,7 @@ These are future scoped capabilities, not implemented features.
 
 ## Development and validation
 
-The first build must resolve the new dependency:
-cargo build --release
-
-Commit the generated Cargo.lock after a successful build, then use --locked for
-subsequent builds. The experimental branch intentionally does not claim a verified
-lockfile or Windows build before this step.
+The Lua dependency has now been resolved and Cargo.lock is checked in. Build with cargo build --release --locked. Revision 2 has not yet been compiled or runtime-tested on Windows.
 
 Run cargo test plugins::tests and verify both disabled and enabled RAM/CPU. Test
 plugin enable/disable, errors, infinite loops, the example, playlist downloads,
@@ -114,3 +108,7 @@ Manifest settings: optional array of up to 12 objects with key, label, kind (tex
 Start automatically is explicit opt-in after enabling. Approval is tied to SHA-256 of the manifest and exact main.lua source. Changing either requires approval again; disabling revokes autostart. A plugin error disables that worker; its approval is cleared when preferences are saved. No new dependencies.
 
 The native Stream Deck WebSocket remains unchanged: ws://127.0.0.1:26540. Upstream issue #606 proposes queue window and play-by-index/id. Do not duplicate that work in this branch. The socket refuses browser Origin headers; browser overlays will require a separate opt-in, restricted read-only bridge in a future step. No HTTP server, outbound HTTP, LAN control, search, lyrics or Streamer.bot import package is implemented by this revision.
+
+### Revision 2 example
+
+Copy the directory examples/plugins/stream-api-example to the app's plugins folder, stop active plugins, then refresh Manage plugins. Open its individual settings page. Configure the prefix, event mode and logging option before enabling it. Verify the Copy WebSocket URL button and restart with explicit autostart enabled. Its counter tests private storage; it does not connect to any socket or send data to Streamer.bot. It is a test plugin only.

@@ -726,8 +726,11 @@ mod tests {
     #[test]
     fn structured_event_preserves_callback_compatibility() {
         let v = vm(false);
-        v.load("function on_event(kind, json) assert(kind == 'track.changed'); assert(json == '{\"data\":{\"title\":\"Song\"},\"event\":\"track.changed\"}') end").unwrap();
+        v.load("function on_event(kind, json) assert(kind == 'track.changed'); received = json end").unwrap();
         v.emit("track.changed", serde_json::json!({"title": "Song"})).unwrap();
+        let received: String = v.lua.globals().raw_get("received").unwrap();
+        let event: serde_json::Value = serde_json::from_str(&received).unwrap();
+        assert_eq!(event, serde_json::json!({"event": "track.changed", "data": {"title": "Song"}}));
     }
 
     #[test]

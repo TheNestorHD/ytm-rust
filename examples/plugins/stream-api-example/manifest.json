@@ -1,0 +1,34 @@
+{
+  "id": "stream-api-example",
+  "name": "Streaming API example",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Test declarative settings, structured events, private storage and a clipboard button.",
+  "permissions": [
+    "storage"
+  ],
+  "settings": [
+    {
+      "key": "prefix",
+      "label": "Message prefix",
+      "kind": "text",
+      "default": "Now playing"
+    },
+    {
+      "key": "log_downloads",
+      "label": "Log downloads",
+      "kind": "boolean",
+      "default": "true"
+    },
+    {
+      "key": "mode",
+      "label": "Event mode",
+      "kind": "choice",
+      "default": "track",
+      "choices": [
+        "track",
+        "state"
+      ]
+    }
+  ]
+}
