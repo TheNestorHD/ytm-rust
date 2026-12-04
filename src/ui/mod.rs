@@ -882,8 +882,8 @@ pub struct App {
     lyrics: Option<(String, LyricsSet)>,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
-    /// The extras last asked for, so each is requested once.
-    extras_asked: Option<(String, String, String)>,
+    /// The extras last checked/requested: track, source, target, roman, translation.
+    extras_asked: Option<(String, String, String, bool, bool)>,
     show_roman: bool,
     show_trans: bool,
     /// Lines move on quickly, the extension's way, whatever the theme's timing.

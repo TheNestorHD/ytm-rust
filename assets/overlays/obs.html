@@ -36,7 +36,11 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 .lyric-row[data-role="next"]{top:76%;transform:translate(-50%,-50%) scale(.83);opacity:.85}
 .lyric-row[data-role="exit"]{top:-2%;transform:translate(-50%,-50%) scale(.72);opacity:0}
 .lyric-word{--sweep:0%;background:linear-gradient(to right,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%);background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;white-space:pre-wrap}
-.lyric-row:dir(rtl) .lyric-word{background-image:linear-gradient(to left,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%)}
+.lyric-original:dir(rtl) .lyric-word{background-image:linear-gradient(to left,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%)}
+.lyric-original{line-height:1.12}
+.lyric-row.has-roman{font-size:min(var(--lyric-size),20vh)}
+.lyric-roman{font-size:.58em;font-weight:560;line-height:1.12;margin-top:.11em;color:var(--lyric-dim);overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
+.lyric-row[data-role="current"] .lyric-roman{color:var(--lyric-lit)}
 #credit{position:absolute;bottom:3px;left:0;right:0;font-size:12px;color:#ddd;text-shadow:0 2px 4px #000}
 #credit a{color:inherit;text-decoration:none}
 </style>
@@ -109,22 +113,61 @@ function splitTimed(cue){
     return {text:word,start_ms,duration_ms:duration*count/weight};
   });
 }
-function makeRow(cue,key,role,animate){
-  const el=document.createElement("div");el.className="lyric-row";el.dir="auto";
+function appendWords(el,parts){
   const words=[];
-  for(const part of splitTimed(cue)){
+  for(const part of parts){
     const span=document.createElement("span");span.className="lyric-word";span.textContent=String(part.text||"");
     el.append(span);words.push({el:span,start:Number(part.start_ms)||0,duration:Math.max(0,Number(part.duration_ms)||0),last:-1});
   }
+  return words;
+}
+function syncRoman(row,roman){
+  // Romanization may arrive after the line was already visible. Replace only
+  // the smaller reading, keeping the original node, animation and word timing.
+  const signature=roman?.text?JSON.stringify(roman):"";
+  if(row.romanKey===signature)return;
+  row.romanKey=signature;
+  row.roman.replaceChildren();row.romanWords=[];
+  row.el.classList.toggle("has-roman",!!signature);
+  hidden(row.roman,!signature);
+  if(signature){
+    if(Array.isArray(roman.parts)&&roman.parts.length)row.romanWords=appendWords(row.roman,roman.parts);
+    else row.roman.textContent=String(roman.text);
+  }
+  row.needsFit=true;
+}
+function fitRow(row){
+  if(!row.needsFit)return;
+  row.needsFit=false;
+  row.el.style.removeProperty("font-size");
+  const base=parseFloat(getComputedStyle(row.el).fontSize);
+  const maxHeight=row.el.clientHeight;
+  if(maxHeight>0&&row.el.scrollHeight>maxHeight+1){
+    const fitted=Math.max(12,Math.floor(base*maxHeight/row.el.scrollHeight));
+    row.el.style.fontSize=fitted+"px";
+    // Wrapping changes nonlinearly; make one bounded correction if needed.
+    if(row.el.scrollHeight>row.el.clientHeight+1&&row.el.clientHeight>0){
+      row.el.style.fontSize=Math.max(12,Math.floor(fitted*row.el.clientHeight/row.el.scrollHeight))+"px";
+    }
+  }
+}
+function makeRow(cue,key,role,animate){
+  const el=document.createElement("div");el.className="lyric-row";
+  const original=document.createElement("div");original.className="lyric-original";original.dir="auto";
+  const roman=document.createElement("div");roman.className="lyric-roman";roman.dir="ltr";roman.hidden=true;
+  const words=appendWords(original,splitTimed(cue));el.append(original,roman);
+  const row={el,words,roman,romanWords:[],romanKey:"",role,needsFit:true};
+  syncRoman(row,cue.roman);
   stage.append(el);
   if(animate){el.getBoundingClientRect()}else{el.style.transition="none"}
   el.dataset.role=role;
   if(!animate){el.getBoundingClientRect();el.style.removeProperty("transition")}
-  const row={el,words,role};rows.set(key,row);return row;
+  rows.set(key,row);return row;
 }
+window.addEventListener("resize",()=>{for(const row of rows.values())row.needsFit=true});
 function setRole(row,role){if(row.role!==role){row.role=role;row.el.dataset.role=role}}
 function highlight(row,now){
-  for(const w of row.words){
+  for(const w of [...row.words,...row.romanWords]){
     const p=w.duration>0?clamp((now-w.start)/w.duration,0,1):Number(now>=w.start);
     const pct=Math.round(p*200)/2;
     if(pct!==w.last){w.last=pct;css(w.el,"--sweep",pct+"%")}
@@ -152,6 +195,8 @@ function renderLyrics(now,animate=true){
   for(const [key,item] of desired){
     const row=rows.get(key)||makeRow(item.cue,key,item.role,animate);
     setRole(row,item.role);
+    syncRoman(row,item.cue.roman);
+    fitRow(row);
     if(item.role==="current")highlight(row,time);
     else highlight(row,-Infinity);
   }

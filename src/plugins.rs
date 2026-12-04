@@ -393,14 +393,14 @@ impl Manager {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
     }
 
-    pub fn publish_overlay(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyrics: Option<(&str, &crate::lyrics::Lyrics, i32)>) {
+    pub fn publish_overlay(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyrics: Option<(&str, &crate::lyrics::Lyrics, i32, Option<&[Option<String>]>)>) {
         for entry in &self.entries {
             let Some(w) = entry.worker.as_ref().filter(|w| w.accepting()) else { continue; };
             let Some(bridge) = &w.overlay else { continue; };
             let advance = overlay::lyric_advance_ms(self.prefs.get(&entry.manifest.id));
             // Pick the timed lines using the compensated clock, not the native clock.
             // Each plugin keeps its own preference; no window is shared across offsets.
-            let lyric = lyrics.map(|(id, lyrics, clock_ms)| overlay::LyricLine::from_lyrics(id, lyrics, clock_ms, advance));
+            let lyric = lyrics.map(|(id, lyrics, clock_ms, roman)| overlay::LyricLine::from_lyrics(id, lyrics, clock_ms, advance, roman));
             bridge.publish(snap, position_ms, speed, lyric.as_ref());
         }
     }

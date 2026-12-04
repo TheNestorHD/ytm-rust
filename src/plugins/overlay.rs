@@ -95,6 +95,13 @@ struct LyricCue {
     end_ms: i32,
     text: String,
     parts: Vec<LyricPart>,
+    roman: Option<RomanLine>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct RomanLine {
+    text: String,
+    parts: Vec<LyricPart>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -111,8 +118,29 @@ struct LyricCredit {
     submitter: Option<(String, String)>,
 }
 
+/// Prefer the provider's romanization, then the player's existing aligned extras.
+/// Keep timed romanization when the source actually supplies it; never manufacture
+/// word timestamps for a phonetic reading that has none.
+fn roman_line(line: &crate::lyrics::Line, original: &str, fallback: Option<&str>) -> Option<RomanLine> {
+    if !crate::translate::non_latin(original) && !crate::translate::non_latin(&line.text) {
+        return None;
+    }
+    let valid = |r: &&str| !r.trim().is_empty() && !crate::translate::non_latin(r)
+        && !r.trim().eq_ignore_ascii_case(original.trim()) && !r.trim().eq_ignore_ascii_case(line.text.trim());
+    let shipped = line.romanization.as_deref().filter(valid);
+    let text = shipped.or_else(|| fallback.filter(valid))?;
+    let parts = if shipped.is_some() && !line.timed_roman.is_empty()
+        && line.timed_roman.len() <= 48
+        && line.timed_roman.iter().map(|p| p.text.len()).sum::<usize>() <= 1024
+        && !line.timed_roman.iter().any(|p| p.bg || crate::translate::non_latin(&p.text))
+    {
+        line.timed_roman.iter().map(|p| LyricPart { start_ms: p.start, duration_ms: p.dur.max(0), text: p.text.clone() }).collect()
+    } else { Vec::new() };
+    Some(RomanLine { text: text.trim().chars().take(512).collect(), parts })
+}
+
 impl LyricLine {
-    pub(super) fn from_lyrics(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, advance_ms: i32) -> Self {
+    pub(super) fn from_lyrics(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, advance_ms: i32, roman: Option<&[Option<String>]>) -> Self {
         let advance_ms = normalize_lyric_advance(advance_ms);
         let clock_ms = clock_ms.saturating_add(advance_ms);
         // Keep one previous sung line and several upcoming ones; skip instrumental
@@ -136,7 +164,8 @@ impl LyricLine {
                 lyrics.lines[index + 1..].iter().find(|l| l.start > line.start)
                     .map_or_else(|| line.start.saturating_add(1500), |l| l.start)
             };
-            LyricCue { index, start_ms: line.start, end_ms, text, parts }
+            let roman = roman_line(line, &text, roman.and_then(|lines| lines.get(index)).and_then(|r| r.as_deref()));
+            LyricCue { index, start_ms: line.start, end_ms, text, parts, roman }
         }).collect();
         // Ordinary source names are deliberately not shown. Unison explicitly
         // requires source and contributor attribution, including their links.
@@ -371,23 +400,23 @@ mod tests {
             ..Default::default()
         }).collect();
         let mut lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::PortatoRich, language: None, songwriters: vec![], unison: None };
-        let first = LyricLine::from_lyrics("test", &lyrics, -500, 0);
+        let first = LyricLine::from_lyrics("test", &lyrics, -500, 0, None);
         assert_eq!(first.lines[0].index, 0);
         assert_eq!(first.clock_ms, -500);
-        let window = LyricLine::from_lyrics("test", &lyrics, 6500, 0);
+        let window = LyricLine::from_lyrics("test", &lyrics, 6500, 0, None);
         assert_eq!(window.lines.iter().map(|line| line.index).collect::<Vec<_>>(), vec![2, 3, 5, 6, 7]);
         assert_eq!(window.lines[1].parts[0].start_ms, 6000);
         assert_eq!(window.lines[1].end_ms, 7500);
         assert!(window.credit.is_none());
-        let advanced = LyricLine::from_lyrics("test", &lyrics, 5300, 800);
+        let advanced = LyricLine::from_lyrics("test", &lyrics, 5300, 800, None);
         assert_eq!(advanced.clock_ms, 6100);
         assert_eq!(advanced.advance_ms, 800);
         assert_eq!(advanced.lines[1].index, 3);
-        let delayed = LyricLine::from_lyrics("test", &lyrics, 6500, -800);
+        let delayed = LyricLine::from_lyrics("test", &lyrics, 6500, -800, None);
         assert_eq!(delayed.clock_ms, 5700);
         assert_eq!(delayed.lines[1].index, 2);
         lyrics.unison = Some(crate::lyrics::UnisonCredit { video_id: "test".into(), submitter: Some(("Contributor".into(), "key".into())) });
-        assert_eq!(LyricLine::from_lyrics("test", &lyrics, 6500, 0).credit.unwrap().label, "Unison");
+        assert_eq!(LyricLine::from_lyrics("test", &lyrics, 6500, 0, None).credit.unwrap().label, "Unison");
     }
 
     #[test]
@@ -404,6 +433,31 @@ mod tests {
         let saved = serde_json::to_string(&prefs).unwrap();
         let restored: PluginPrefs = serde_json::from_str(&saved).unwrap();
         assert_eq!(lyric_advance_ms(Some(&restored)), -450);
+    }
+
+    #[test]
+    fn romanization_prefers_shipped_and_only_adds_latin_reading() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let japanese = Line {
+            start: 1000, dur: 2000, text: "こんにちは".into(),
+            romanization: Some("konnichiwa".into()),
+            timed_roman: vec![Part { start: 1000, dur: 2000, text: "konnichiwa".into(), bg: false }],
+            ..Default::default()
+        };
+        let russian = Line { start: 3000, dur: 2000, text: "Привет".into(), ..Default::default() };
+        let arabic = Line { start: 5000, dur: 2000, text: "مرحبا".into(), ..Default::default() };
+        let latin = Line { start: 7000, dur: 2000, text: "Hello".into(), ..Default::default() };
+        let lyrics = Lyrics { lines: vec![japanese, russian, arabic, latin], sync: Sync::Word, provider: Provider::PortatoRich, language: None, songwriters: vec![], unison: None };
+        let fallback = vec![Some("ignored".into()), Some("Privet".into()), Some("مرحبا".into()), Some("Hello again".into())];
+        let window = LyricLine::from_lyrics("test", &lyrics, 1500, 0, Some(&fallback));
+        let first = window.lines[0].roman.as_ref().unwrap();
+        assert_eq!(first.text, "konnichiwa");
+        assert_eq!(first.parts[0].start_ms, 1000);
+        let second = window.lines[1].roman.as_ref().unwrap();
+        assert_eq!(second.text, "Privet");
+        assert!(second.parts.is_empty());
+        assert!(window.lines[2].roman.is_none());
+        assert!(window.lines[3].roman.is_none());
     }
 
     #[test]

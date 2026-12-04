@@ -39,20 +39,26 @@ impl App {
     /// Ask for romanization/translation of the shown source once, when they're switched on
     /// and some line needs one the lyrics don't ship.
     pub(super) fn request_lyric_extras(&mut self) {
-        if !(self.show_roman || self.show_trans) {
+        let Some(l) = self.lyric_choice() else { return };
+        // OBS uses the same existing extras pipeline even when the native
+        // romanization toggle is off. Untimed lyrics never appear in OBS.
+        let show_roman = self.show_roman || (l.sync != crate::lyrics::Sync::None && self.plugins.needs_overlay());
+        if !(show_roman || self.show_trans) {
             return;
         }
-        let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target.clone();
-        let want = (id.clone(), l.provider.key().to_owned(), target.clone());
-        if self.extras_asked.as_ref() == Some(&want) {
+        let mut want = (id.clone(), l.provider.key().to_owned(), target.clone(), show_roman, self.show_trans);
+        if self.extras_asked.as_ref().is_some_and(|asked| {
+            asked.0 == want.0 && asked.1 == want.1 && asked.2 == want.2
+                && (!want.3 || asked.3) && (!want.4 || asked.4)
+        }) {
             return;
         }
         let needs = l.lines.iter().any(|x| {
             !x.instrumental
                 && !x.text.trim().is_empty()
-                && ((self.show_roman && x.romanization.is_none() && crate::translate::non_latin(&x.text))
+                && ((show_roman && x.romanization.as_deref().is_none_or(|r| r.trim().is_empty() || crate::translate::non_latin(r) || r.trim().eq_ignore_ascii_case(x.text.trim())) && crate::translate::non_latin(&x.text))
                     || (self.show_trans && lyric_prefs::shipped_translation(x, &target).is_none()))
         });
         let req = needs.then(|| Req::LyricsExtras {
@@ -62,6 +68,11 @@ impl App {
             lang: l.language.clone(),
             target,
         });
+        if req.is_some() {
+            // The existing endpoint returns both kinds of extras in one request.
+            want.3 = true;
+            want.4 = true;
+        }
         self.extras_asked = Some(want);
         if let Some(r) = req {
             self.backend.request(r);

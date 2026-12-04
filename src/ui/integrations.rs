@@ -234,7 +234,12 @@ impl App {
                 // The host applies each OBS plugin's live timing compensation when
                 // building its window. The native player keeps its original lyric clock.
                 let t = ((pos - self.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word)) * 1000.0) as i32;
-                Some((id.as_str(), lyrics, t))
+                // The extras are indexed by the exact track, source and language.
+                // Never reuse romanization from a previous song or lyric source.
+                let roman = self.lyrics_extras.as_ref()
+                    .filter(|(v, s, target, _)| v == id && s == lyrics.provider.key() && target == &self.lyric_prefs.target)
+                    .map(|(_, _, _, extras)| extras.roman.as_slice());
+                Some((id.as_str(), lyrics, t, roman))
             });
             self.plugins.publish_overlay(&snap, position.as_millis().min(u64::MAX as u128) as u64, self.audio.status.speed(), lyric);
         }
