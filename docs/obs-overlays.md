@@ -17,7 +17,7 @@ No dependencies added; the existing Lua runtime and settings manager are used. T
 | Progress | 600 x 64 |
 | Lyrics | 1200 x 180 |
 
-Lyrics show only the active timed line from the currently selected lyrics provider, using the player's existing timing adjustment and output latency. Untimed lyrics and instrumental gaps are blank. Provider attribution and Unison contributor attribution are displayed where available. Only show lyrics/cover art in broadcasts when you have the necessary permissions. No video, queue or whole lyrics file is served.
+Lyrics show the current line and a dimmed preview of the next line, using the player's existing timing adjustment and output latency. The current line highlights progressively with actual word timing when available, or an estimated line-duration sweep otherwise. At the next line, the old line shrinks/fades upward, the preview slides up and enlarges, and a new preview enters from below. Short gaps retain the completed line; long instrumental gaps fade the old line while retaining the upcoming preview. Untimed lyrics are blank. Ordinary provider names are hidden; Unison's required source/contributor attribution is retained. Only show lyrics/cover art in broadcasts when you have the necessary permissions. No video, queue or whole lyrics file is served.
 
 ## Scope and security
 
@@ -28,3 +28,7 @@ The first version uses a host-owned page set rather than allowing arbitrary Lua 
 ## Verification
 
 Build with `cargo build --release --locked`. Run `cargo test --locked plugins::overlay::tests`, then test all four Browser sources, pause/resume, seek, next, no timed lyrics, disabled plugin, port conflict, autostart, source refresh and unchanged MP3 downloads. Check private URLs persist after clean restart, and compare CPU/RAM with the plugin off/on. The current implementation is an experimental first build, not yet validated on the user's Windows machine or OBS.
+
+## Smooth overlays update
+
+A bounded three-worker HTTP pool keeps idle browser connections from serially delaying every source. The browser retains its last good state for four seconds during transient fetch failures, does not reload unchanged cover art, and preloads new covers before replacing the old image. Progress and lyrics use local interpolation between server updates, reset on seeks or song changes, and freeze on pause/buffering. The lyric timeline includes at most five nearby lines, not the full song. No plugin reinstall or Lua changes are required; rebuild the app and refresh each existing Browser source once. Validate all four sources concurrently, particularly transitions during seeking, long instrumental gaps, pause/resume, loss of the local listener, repeated tracks and minimized/tray operation. The animations approximate the native player, not its theme-specific per-word effects exactly.

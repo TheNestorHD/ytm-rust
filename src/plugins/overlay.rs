@@ -61,12 +61,73 @@ impl Config {
     }
 }
 
+/// A small timing window, rather than only the line audible at the instant of a
+/// poll. The browser can advance smoothly between samples and preview the next line.
 #[derive(Clone, Debug, Serialize)]
 pub struct LyricLine {
-    pub text: String,
-    pub provider: String,
-    pub source_url: Option<String>,
-    pub submitter: Option<(String, String)>,
+    key: String,
+    clock_ms: i32,
+    lines: Vec<LyricCue>,
+    credit: Option<LyricCredit>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct LyricCue {
+    index: usize,
+    start_ms: i32,
+    end_ms: i32,
+    text: String,
+    parts: Vec<LyricPart>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct LyricPart {
+    start_ms: i32,
+    duration_ms: i32,
+    text: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct LyricCredit {
+    label: &'static str,
+    url: String,
+    submitter: Option<(String, String)>,
+}
+
+impl LyricLine {
+    pub fn from_lyrics(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32) -> Self {
+        // Keep one previous sung line and several upcoming ones; skip instrumental
+        // markers, but preserve their timing gaps. Never send the whole lyrics file.
+        let sung = |line: &crate::lyrics::Line| !line.instrumental && (!line.text.trim().is_empty() || line.parts.iter().any(|p| !p.text.trim().is_empty()));
+        let current = lyrics.lines.iter().rposition(|l| sung(l) && l.start <= clock_ms);
+        let from = current.map_or(0, |n| lyrics.lines[..n].iter().rposition(sung).unwrap_or(n));
+        let lines = lyrics.lines.iter().enumerate().skip(from).filter(|(_, l)| sung(l)).take(5).map(|(index, line)| {
+            let text: String = crate::lyrics::line_words(line).chars().take(768).collect();
+            // Use original word timing where possible. Fall back to a line-wide
+            // estimated sweep for complex/background-vocal or exceptionally long lines.
+            let parts = if !line.parts.is_empty() && line.parts.len() <= 96
+                && !line.parts.iter().any(|p| p.bg)
+                && line.parts.iter().map(|p| p.text.len()).sum::<usize>() <= 2048
+            {
+                line.parts.iter().map(|p| LyricPart { start_ms: p.start, duration_ms: p.dur.max(0), text: p.text.clone() }).collect()
+            } else { Vec::new() };
+            let end_ms = if line.dur > 0 {
+                line.start.saturating_add(line.dur)
+            } else {
+                lyrics.lines[index + 1..].iter().find(|l| l.start > line.start)
+                    .map_or_else(|| line.start.saturating_add(1500), |l| l.start)
+            };
+            LyricCue { index, start_ms: line.start, end_ms, text, parts }
+        }).collect();
+        // Ordinary source names are deliberately not shown. Unison explicitly
+        // requires source and contributor attribution, including their links.
+        let credit = lyrics.unison.as_ref().map(|u| LyricCredit {
+            label: "Unison",
+            url: u.song_url(),
+            submitter: u.submitter.as_ref().map(|(name, key)| (name.clone(), crate::lyrics::UnisonCredit::submitter_url(key))),
+        });
+        Self { key: format!("{id}:{}", lyrics.provider.key()), clock_ms, lines, credit }
+    }
 }
 
 #[derive(Serialize)]
@@ -118,17 +179,35 @@ impl Bridge {
         let token_owned = token.to_owned();
         let host = format!("127.0.0.1:{port}");
         let thread = thread::Builder::new().name("obs-overlays-http".into()).spawn(move || {
-            while !stopped.load(Ordering::Relaxed) && !owner_stop.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut stream, peer)) if peer.ip().is_loopback() => {
-                        let _ = serve(&mut stream, &host, &token_owned, &shared, &owner_stop);
-                    }
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(20)),
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(e) => { log::warn!("OBS overlay listener stopped: {e}"); break; }
+            // Browsers may pre-open sockets without immediately sending a request.
+            // A small bounded pool prevents one idle socket from stalling all sources.
+            thread::scope(|scope| {
+                let (tx, rx) = crossbeam_channel::bounded::<TcpStream>(8);
+                for _ in 0..3 {
+                    let rx = rx.clone();
+                    let (host, token, shared, stopped, owner_stop) = (&host, &token_owned, &shared, &stopped, &owner_stop);
+                    scope.spawn(move || {
+                        while !stopped.load(Ordering::Relaxed) && !owner_stop.load(Ordering::Relaxed) {
+                            match rx.recv_timeout(Duration::from_millis(50)) {
+                                Ok(mut stream) => { let _ = serve(&mut stream, host, token, shared, owner_stop); }
+                                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                            }
+                        }
+                    });
                 }
-            }
+                drop(rx);
+                while !stopped.load(Ordering::Relaxed) && !owner_stop.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((stream, peer)) if peer.ip().is_loopback() => { let _ = tx.try_send(stream); }
+                        Ok(_) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(10)),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(e) => { log::warn!("OBS overlay listener stopped: {e}"); break; }
+                    }
+                }
+                drop(tx);
+            });
         })?;
         Ok((Self { stop, _thread: thread }, Handle { base: format!("http://127.0.0.1:{port}/{token}"), config, state }))
     }
