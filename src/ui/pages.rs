@@ -2802,7 +2802,10 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         let label = |f: FileFormat| match f {
             FileFormat::Aac => tr!("settings-file-format-aac"),
             FileFormat::Opus => tr!("settings-file-format-opus"),
-            other => format!("MP3 ({} kbps)", other.mp3_bitrate().expect("MP3 format")),
+            FileFormat::Mp3K128 => "MP3 (128 kbps)",
+            FileFormat::Mp3K192 => "MP3 (192 kbps)",
+            FileFormat::Mp3K256 => "MP3 (256 kbps)",
+            FileFormat::Mp3K320 => "MP3 (320 kbps)",
         };
         let now = crate::downloads::format();
         setting_row(ui, tr!("settings-file-format"), Some(tr!("settings-file-format-desc")), |ui| {
