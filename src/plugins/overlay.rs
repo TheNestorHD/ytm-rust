@@ -238,6 +238,30 @@ mod tests {
     }
 
     #[test]
+    fn real_loopback_http_returns_json_and_no_cors() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let host = addr.to_string();
+        let server_host = host.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let state = Mutex::new(Arc::<str>::from(EMPTY));
+            serve(&mut stream, &server_host, TOKEN, &state, &AtomicBool::new(false)).unwrap();
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        write!(client, "GET /{TOKEN}/state.json HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        server.join().unwrap();
+        let (headers, body) = answer.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("HTTP/1.1 200 OK"));
+        assert!(!headers.to_ascii_lowercase().contains("access-control-allow-origin"));
+        assert!(headers.contains("Cache-Control: no-store"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(body).unwrap()["snapshot"]["state"], "idle");
+    }
+
+    #[test]
     fn empty_state_is_valid_json() {
         let state: serde_json::Value = serde_json::from_str(EMPTY).unwrap();
         assert!(state["snapshot"]["track"].is_null());

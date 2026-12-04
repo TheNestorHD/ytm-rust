@@ -25,6 +25,7 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 .fill{height:100%;width:0%;background:var(--accent);border-radius:999px}
 .times{font-size:12px;font-variant-numeric:tabular-nums;display:flex;justify-content:space-between;color:var(--muted);margin-top:5px}
 #card-progress{margin-top:9px}
+#cover{width:100%;height:100%}
 #cover img{display:block;width:100%;height:100%;object-fit:contain;border-radius:16px}
 #progress-only{width:100%;padding:10px 12px;background:var(--bg);border-radius:12px}
 #lyrics{max-width:100%;text-align:center;padding:12px 20px}
@@ -51,7 +52,7 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 const $=id=>document.getElementById(id);
 const kind=location.pathname.split("/").pop();
 const names={"now-playing":"now-playing","cover":"cover","progress":"progress-only","lyrics":"lyrics"};
-let frame=null, at=0, lastArt="", lastPoll=0;
+let frame=null, at=0, lastPoll=0;
 const root=$("root");
 if(names[kind]) $(names[kind]).hidden=false;
 function safeHttps(s){try{const u=new URL(s);return u.protocol==="https:"?u.href:""}catch(_){return ""}}
@@ -83,7 +84,6 @@ function apply(data){
     link("provider",line?.provider||"",line?.source_url);
     link("submitter",line?.submitter?"· "+line.submitter[0]:"",line?.submitter?.[1]);
   }
-  if(art!==lastArt)lastArt=art;
 }
 function updateClock(){
   if(frame&&!root.hidden&&(kind==="now-playing"||kind==="progress")){
@@ -101,14 +101,18 @@ function updateClock(){
 }
 async function poll(){
   if(!names[kind])return;
+  const abort=new AbortController();
+  const timeout=setTimeout(()=>abort.abort(),1200);
   try{
-    const result=await fetch("state.json",{cache:"no-store",credentials:"omit"});
+    const result=await fetch("state.json",{cache:"no-store",credentials:"omit",signal:abort.signal});
     if(!result.ok)throw Error("offline");
     apply(await result.json());
   }catch(_){root.hidden=true;frame=null}
+  finally{clearTimeout(timeout)}
   setTimeout(poll,250);
 }
-poll(); requestAnimationFrame(updateClock);
+poll();
+if(kind==="now-playing"||kind==="progress")requestAnimationFrame(updateClock);
 </script>
 </body>
 </html>
