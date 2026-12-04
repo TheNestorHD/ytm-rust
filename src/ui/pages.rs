@@ -3710,7 +3710,7 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
             if !filtering() {
                 if let Some(pairing) = &row.web_pairing {
                     divider(ui);
-                    web_remote_pairing(ui, pairing);
+                    web_remote_pairing(app, ui, &row.id, pairing);
                 }
                 if row.phase == Phase::Running {
                     for (name, value) in &row.copies {
@@ -3732,7 +3732,7 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
 
 /// A local QR code rendered as native egui rectangles. The access token is in
 /// the URL fragment, and is never sent to a third-party QR service.
-fn web_remote_pairing(ui: &mut Ui, pairing: &crate::plugins::WebPairing) {
+fn web_remote_pairing(app: &mut App, ui: &mut Ui, plugin_id: &str, pairing: &crate::plugins::WebPairing) {
     ui.vertical_centered(|ui| {
         ui.add_space(12.0);
         ui.label(RichText::new(tr!("settings-lua-web-remote-pair")).font(theme::semibold(16.0)));
@@ -3761,10 +3761,38 @@ fn web_remote_pairing(ui: &mut Ui, pairing: &crate::plugins::WebPairing) {
             if ui.button(tr!("settings-lua-web-remote-copy")).clicked() {
                 ui.ctx().copy_text(pairing.url.clone());
             }
+            if ui.button(tr!("settings-lua-web-remote-renew")).clicked() {
+                if let Err(e) = app.plugins.renew_web_pairing(plugin_id) { app.toast(e.to_string()); }
+                ui.ctx().request_repaint();
+            }
         });
         ui.add_space(6.0);
         ui.label(tr!("settings-lua-web-remote-private"));
     });
+    ui.add_space(14.0);
+    divider(ui);
+    ui.label(RichText::new(tr!("settings-lua-web-remote-devices")).font(theme::semibold(15.0)));
+    if pairing.devices.is_empty() { ui.label(tr!("settings-lua-web-remote-no-devices")); }
+    for device in &pairing.devices {
+        ui.push_id(&device.id, |ui| {
+            setting_row(ui, &device.name, None, |ui| {
+                if pill(ui, tr!("settings-lua-web-remote-revoke"), None, false).clicked() {
+                    match app.plugins.revoke_web_device(plugin_id, Some(&device.id)) {
+                        Ok(()) => app.toast(tr!("settings-lua-web-remote-revoked")),
+                        Err(e) => app.toast(e.to_string()),
+                    }
+                    ui.ctx().request_repaint();
+                }
+            });
+        });
+    }
+    if !pairing.devices.is_empty() && ui.button(tr!("settings-lua-web-remote-revoke-all")).clicked() {
+        match app.plugins.revoke_web_device(plugin_id, None) {
+            Ok(()) => app.toast(tr!("settings-lua-web-remote-revoked")),
+            Err(e) => app.toast(e.to_string()),
+        }
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Settings › Advanced: how the window's drawn, which takes a restart.

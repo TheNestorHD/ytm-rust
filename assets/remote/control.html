@@ -9,7 +9,7 @@
 .library-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.library-head h2{margin:0}.library-tools{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.library-tools button{flex:1;min-height:42px}.library-card{width:100%;display:flex;align-items:center;gap:12px;background:#292c35;margin:8px 0;text-align:left}.library-card .meta{flex:1;min-width:0}.library-card .meta div{overflow-wrap:anywhere}.library-card small{display:block;color:var(--muted);margin-top:3px}.pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px}.pager span{font-size:13px;color:var(--muted)}.library-note{font-size:13px;color:var(--muted);margin:12px 0}.liked-mark{width:48px;height:48px;border-radius:9px;background:linear-gradient(140deg,#5b4384,#b06caa);display:grid;place-items:center;font-size:24px;flex:none}
 </style></head><body><main>
 <header><h1>ytm-rs Remote</h1><span id="connection">Connecting…</span></header>
-<div id="locked" class="panel" hidden></div>
+<div id="locked" class="panel" hidden></div><section id="pair-panel" class="panel view" hidden><p class="eyebrow" id="pair-eyebrow">PRIVATE CONNECTION</p><h2 id="pair-title">Pair this device</h2><p class="library-note" id="pair-description"></p><form id="pair-form"><input id="device-name" type="search" maxlength="40" autocomplete="off" required placeholder="Device name"><button id="pair-submit" type="submit">Pair</button></form><p id="pair-note" class="library-note" role="status"></p></section>
 <div id="interface" hidden>
 <section id="view-playing" class="panel view" role="tabpanel" aria-labelledby="tab-playing">
 <p class="eyebrow" id="playing-eyebrow">NOW PLAYING</p><div class="cover"><img id="cover" alt="" referrerpolicy="no-referrer" hidden><span id="placeholder">♫</span></div>
@@ -51,23 +51,40 @@ function notify(message,kind="success",hold=2600){
   clearTimeout(noticeTimer);label("notice",message);$("notice").dataset.kind=kind;$("notice").classList.add("visible");
   if(hold)noticeTimer=setTimeout(()=>$("notice").classList.remove("visible"),hold);
 }
-let token=location.hash.slice(1);
-try{
-  if(/^[0-9a-f]{64}$/.test(token)){sessionStorage.setItem("ytm.remote.token",token);history.replaceState(null,"",location.pathname)}
-  else token=sessionStorage.getItem("ytm.remote.token")||"";
-}catch(_){}
+const DEVICE_KEY="ytm.remote.device.v1",isToken=value=>/^[0-9a-f]{64}$/.test(value);
+let pairCode=location.hash.slice(1),token="";
+try{token=localStorage.getItem(DEVICE_KEY)||""}catch(_){}
+if(!isToken(token))token="";
+if(!isToken(pairCode))pairCode="";
+$("pair-eyebrow").textContent=t("PRIVATE CONNECTION","CONEXIÓN PRIVADA");
+$("pair-title").textContent=t("Pair this device","Vincular este dispositivo");
+$("pair-description").textContent=t("Give this browser a name. It will stay authorized until you revoke it in the PC settings.","Ponle un nombre a este navegador. Quedará autorizado hasta que lo desvincules desde la configuración de la PC.");
+$("device-name").placeholder=t("Device name","Nombre del dispositivo");
+$("device-name").value=/Mobile|Android|iPhone/i.test(navigator.userAgent)?t("My phone","Mi celular"):t("My browser","Mi navegador");
+$("pair-submit").textContent=t("Pair","Vincular");
+function clearFragment(){try{history.replaceState(null,"",location.pathname)}catch(_){}}
+function forgetToken(){token="";try{localStorage.removeItem(DEVICE_KEY)}catch(_){}}
+function showPair(){
+  online(false);$("interface").hidden=true;$("locked").hidden=true;$("pair-panel").hidden=false;
+  label("connection",t("Pairing","Vinculando"));
+}
 let player=null,received=0,lastGood=0,authorized=false,seekDrag=false,volumeDrag=false,resultKey="",art="";
 let pendingVolume=null,volumeTimer=null,searchPendingUntil=0,searchPendingQuery="";
 let libraryKey="",libraryPolling=false,libraryRequested=false,libraryData=null,libraryActionPending=false;
 function label(id,v){const el=$(id);v=String(v??"");if(el.textContent!==v)el.textContent=v}
 function online(on){document.body.classList.toggle("connected",on);authorized=on;$("connection").textContent=on?words.online:words.offline;for(const id of ["toggle","previous","next","seek","volume","shuffle","repeat","like","search","query"])$(id).disabled=!on;for(const b of $("results").querySelectorAll("button"))b.disabled=!on||b.dataset.pending==="1";$("library-refresh").disabled=!on||libraryActionPending;for(const b of $("library-body").querySelectorAll("button"))b.disabled=!on||b.dataset.pending==="1"||libraryActionPending}
-function lock(){online(false);$("locked").hidden=false;$("locked").textContent=words.locked;$("interface").hidden=true}
+function lock(){
+  forgetToken();online(false);$("interface").hidden=true;libraryKey="";libraryData=null;libraryRequested=false;
+  if(pairCode){showPair();return}
+  $("pair-panel").hidden=true;$("locked").hidden=false;$("locked").textContent=words.locked;
+}
 function clock(ms){const n=Math.max(0,Math.floor(ms/1000));return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")}
 function current(){return player?.snapshot?.track}
 function position(){if(!player)return 0;const s=player.snapshot;return Math.max(0,Math.min(s.duration_ms||Infinity,player.position_ms+(s.state==="playing"?Math.min(1000,performance.now()-received)*(player.speed||1):0)))}
 function renderProgress(){if(!player)return;const s=player.snapshot,d=s.duration_ms||0,p=position();if(!seekDrag){$("seek").max=Math.max(1,d);$("seek").value=Math.min(p,d||0);label("elapsed",clock(p))}label("duration",clock(d));}
 function apply(data){
-  $("locked").hidden=true;$("interface").hidden=false;online(true);lastGood=performance.now();
+  $("pair-panel").hidden=true;$("locked").hidden=true;$("interface").hidden=false;online(true);lastGood=performance.now();
+  if(pairCode){pairCode="";clearFragment()}
   player=data.player;received=lastGood;
   if(player){
     const s=player.snapshot,tr=s.track;label("title",tr?.title||words.empty);label("artist",tr?.artist||"");label("album",tr?.album||"");
@@ -105,13 +122,13 @@ function apply(data){
     $("search").disabled=search.busy||performance.now()<searchPendingUntil;
   }
 }
-async function api(path,options={}){
+async function api(path,options={},credential=token){
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),2000);
-  try{return await fetch(path,{...options,cache:"no-store",credentials:"omit",signal:abort.signal,headers:{...(options.headers||{}),Authorization:"Bearer "+token}})}
+  try{return await fetch(path,{...options,cache:"no-store",credentials:"omit",signal:abort.signal,headers:{...(options.headers||{}),Authorization:"Bearer "+credential}})}
   finally{clearTimeout(timer)}
 }
 async function poll(){
-  if(!/^[0-9a-f]{64}$/.test(token)){lock();return}
+  if(!isToken(token)){lock();return}
   try{const response=await api("/api/state");if(response.status===403){lock();return}if(!response.ok)throw Error();apply(await response.json())}
   catch(_){if(!lastGood||performance.now()-lastGood>3500)online(false)}
   setTimeout(poll,500);
@@ -141,6 +158,7 @@ async function send(command,title=""){
       host_only:t("Only the jam host can do this","Solo el anfitrión puede hacer esto"),
       unavailable:t("Action unavailable","Acción no disponible"),
       expired:t("Action expired","La acción caducó"),
+      revoked:t("Device authorization revoked","Autorización del dispositivo revocada"),
       unconfirmed:t("Not confirmed; check the player before retrying","Sin confirmación; comprueba el reproductor antes de repetir")
     };
     const ok=["queued","requested","host_requested","search_started","library_started","library_updated"].includes(outcome);
@@ -210,7 +228,7 @@ async function pollLibrary(force=false){
     const response=await api("/api/library");if(response.status===403){lock();return}
     if(!response.ok)throw Error();
     const data=await response.json();renderLibrary(data);
-    if(data.available&&!data.loaded&&!data.busy&&!data.error&&!libraryRequested){
+    if(data.available&&!data.loaded&&!data.busy&&!data.error){
       libraryRequested=true;await send({cmd:"library_refresh"});
     }
   }catch(_){if(force)notify(t("Library unavailable","Biblioteca no disponible"),"error")}
@@ -239,5 +257,21 @@ function flushVolume(){clearTimeout(volumeTimer);if(pendingVolume!==null){const 
 $("search-form").onsubmit=async e=>{e.preventDefault();const query=$("query").value.trim();if(!query||$("search").disabled)return;searchPendingQuery=query;searchPendingUntil=performance.now()+2000;$("search").disabled=true;label("search-note",words.searching);if(!await send({cmd:"search",query})){searchPendingUntil=0;$("search").disabled=false}};
 $("cover").onerror=()=>{$("cover").hidden=true;$("placeholder").hidden=false};
 setInterval(()=>{if(authorized&&!seekDrag)renderProgress()},150);
-online(false);poll();
+$("pair-form").onsubmit=async e=>{
+  e.preventDefault();if(!pairCode||$("pair-submit").disabled)return;
+  const name=$("device-name").value.trim();if(!name)return;
+  $("pair-submit").disabled=true;label("pair-note",t("Pairing…","Vinculando…"));
+  try{
+    const response=await api("/api/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})},pairCode);
+    if(response.status===403){pairCode="";clearFragment();label("pair-note",t("QR expired or already used. Scan a new QR on the PC.","QR caducado o ya utilizado. Escanea uno nuevo en la PC."));return}
+    if(response.status===409){label("pair-note",t("Device limit reached. Revoke a device on the PC.","Límite de dispositivos alcanzado. Desvincula uno en la PC."));return}
+    if(!response.ok)throw Error();
+    const result=await response.json();if(!isToken(result.token))throw Error();
+    token=result.token;pairCode="";clearFragment();
+    try{localStorage.setItem(DEVICE_KEY,token)}catch(_){notify(t("Browser storage unavailable; pairing will not be remembered.","Almacenamiento del navegador no disponible; no se recordará la vinculación."),"error",4500)}
+    $("pair-panel").hidden=true;poll();
+  }catch(_){label("pair-note",t("Could not complete pairing. Check the PC and scan a new QR if necessary.","No se pudo completar la vinculación. Comprueba la PC y escanea un QR nuevo si hace falta."))}
+  finally{$("pair-submit").disabled=false}
+};
+online(false);if(token)poll();else if(pairCode)showPair();else lock();
 </script></body></html>

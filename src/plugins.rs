@@ -230,7 +230,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(entry: &Entry, prefs: &host::PluginPrefs) -> anyhow::Result<Self> {
+    fn start(entry: &Entry, prefs: &host::PluginPrefs, plugins_dir: &Path) -> anyhow::Result<Self> {
         let (tx, rx) = bounded(EVENT_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
         let report = Arc::new(Mutex::new(Report { phase: Phase::Starting, ..Default::default() }));
@@ -250,7 +250,8 @@ impl Worker {
         };
         let (web_bridge, web_remote) = if entry.manifest.has("web_remote") {
             let config = web_remote::Config::from_prefs(&entry.manifest, prefs)?;
-            let (bridge, handle) = web_remote::Bridge::start(config, stop.clone())?;
+            let devices = plugins_dir.parent().unwrap_or(plugins_dir).join("web-remote-devices").join(format!("{}.json", entry.manifest.id));
+            let (bridge, handle) = web_remote::Bridge::start(config, stop.clone(), devices)?;
             (Some(bridge), Some(handle))
         } else { (None, None) };
         let services = host.clone();
@@ -404,6 +405,20 @@ impl Manager {
             .filter(|w| w.accepting()).filter_map(|w| w.web_remote.clone()).collect()
     }
 
+    fn active_web_remote(&self, id: &str) -> anyhow::Result<&WebRemoteHandle> {
+        self.entries.iter().find(|e| e.manifest.id == id)
+            .and_then(|e| e.worker.as_ref()).filter(|w| w.accepting())
+            .and_then(|w| w.web_remote.as_ref()).ok_or_else(|| anyhow::anyhow!("remote is not active"))
+    }
+
+    pub fn renew_web_pairing(&self, id: &str) -> anyhow::Result<()> {
+        self.active_web_remote(id)?.renew_pairing()
+    }
+
+    pub fn revoke_web_device(&self, id: &str, device: Option<&str>) -> anyhow::Result<()> {
+        self.active_web_remote(id)?.revoke(device)
+    }
+
     pub fn needs_overlay(&self) -> bool {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
     }
@@ -536,7 +551,7 @@ impl Manager {
                 remembered: self.prefs.get(&e.manifest.id).and_then(|p| p.approval.as_deref()) == Some(e.fingerprint.as_str()),
                 settings: e.manifest.settings.iter().map(|s| (s.clone(), self.prefs.get(&e.manifest.id).map_or_else(|| s.default.clone(), |p| p.value(s)))).collect(),
                 lyric_advance_ms: e.manifest.has("obs_overlay").then(|| overlay::lyric_advance_ms(self.prefs.get(&e.manifest.id))),
-                web_pairing: w.filter(|w| w.accepting()).and_then(|w| w.web_remote.as_ref()).map(|r| r.pairing().clone()),
+                web_pairing: w.filter(|w| w.accepting()).and_then(|w| w.web_remote.as_ref()).and_then(|r| r.pairing()),
                 history: report.history.into_iter().collect(),
                 copies: report.copies.into_iter().collect(),
             }
@@ -554,7 +569,7 @@ impl Manager {
         if entry.manifest.has("obs_overlay") && !prefs.overlay_token.as_deref().is_some_and(overlay::valid_token) {
             prefs.overlay_token = Some(uuid::Uuid::new_v4().simple().to_string());
         }
-        entry.worker = Some(Worker::start(entry, prefs)?);
+        entry.worker = Some(Worker::start(entry, prefs, &self.folder)?);
         if active == 0 {
             self.downloads_seen = crate::downloads::saves();
             self.next_poll = None;

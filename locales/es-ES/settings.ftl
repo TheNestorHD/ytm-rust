@@ -528,10 +528,17 @@ settings-lua-obs-lyric-offset-desc = Los valores positivos adelantan las letras 
 
 settings-lua-web-remote = Remote Control
 settings-lua-web-remote-desc = Controla la reproducción y busca canciones desde un navegador. Detén los plugins activos antes de instalar.
-settings-lua-web-remote-permission = Permite controlar el reproductor mediante un token temporal. La red local requiere activación explícita; úsala solo en una red privada de confianza.
+settings-lua-web-remote-permission = Permite controlar el reproductor a dispositivos vinculados. La red local requiere activación explícita; úsala solo en una red privada de confianza.
 settings-lua-web-remote-pair = Vincular dispositivo
 settings-lua-web-remote-scan = Escanea el QR desde un celular conectado a la misma red.
 settings-lua-web-remote-local = Modo local. Para usar el celular, desactiva el plugin y selecciona LAN en el ajuste de acceso.
 settings-lua-web-remote-open = Abrir control remoto
 settings-lua-web-remote-copy = Copiar enlace privado
-settings-lua-web-remote-private = El QR y el enlace permiten controlar el reproductor. No los muestres en el stream. Al desactivar el plugin se invalida la sesión.
+settings-lua-web-remote-private = QR de un solo uso, válido por 5 minutos. No lo muestres en el stream. Los dispositivos quedan autorizados hasta que los desvincules; detener el plugin corta la conexión.
+
+settings-lua-web-remote-renew = Nuevo QR
+settings-lua-web-remote-devices = Dispositivos vinculados
+settings-lua-web-remote-no-devices = Todavía no hay dispositivos vinculados.
+settings-lua-web-remote-revoke = Desvincular
+settings-lua-web-remote-revoke-all = Desvincular todos
+settings-lua-web-remote-revoked = Autorización revocada.
