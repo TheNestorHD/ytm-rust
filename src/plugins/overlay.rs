@@ -12,6 +12,22 @@ const PAGE: &str = include_str!("../../assets/overlays/obs.html");
 const MAX_HEADER: usize = 8192;
 const REQUEST_LIMIT: Duration = Duration::from_millis(500);
 const IO_TIMEOUT: Duration = Duration::from_millis(150);
+
+pub const LYRIC_ADVANCE_MIN_MS: i32 = -2000;
+pub const LYRIC_ADVANCE_MAX_MS: i32 = 2000;
+pub const LYRIC_ADVANCE_STEP_MS: i32 = 50;
+const LYRIC_ADVANCE_DEFAULT_MS: i32 = 800;
+
+pub(super) fn normalize_lyric_advance(value: i32) -> i32 {
+    let value = value.clamp(LYRIC_ADVANCE_MIN_MS, LYRIC_ADVANCE_MAX_MS);
+    let half_step = LYRIC_ADVANCE_STEP_MS / 2;
+    let rounded = value + if value >= 0 { half_step } else { -half_step };
+    rounded / LYRIC_ADVANCE_STEP_MS * LYRIC_ADVANCE_STEP_MS
+}
+
+pub(super) fn lyric_advance_ms(prefs: Option<&PluginPrefs>) -> i32 {
+    normalize_lyric_advance(prefs.and_then(|p| p.overlay_lyric_advance_ms).unwrap_or(LYRIC_ADVANCE_DEFAULT_MS))
+}
 const EMPTY: &str = r##"{"snapshot":{"track":null,"state":"idle","position_ms":0,"duration_ms":0,"volume":0},"position_ms":0,"speed":1,"lyric":null,"config":{"theme":"dark","accent":"#ff4e45","show_cover":true,"show_progress":true,"hide_paused":false,"lyrics_size":42}}"##;
 
 pub(super) fn valid_token(token: &str) -> bool {
@@ -67,6 +83,7 @@ impl Config {
 pub struct LyricLine {
     key: String,
     clock_ms: i32,
+    advance_ms: i32,
     lines: Vec<LyricCue>,
     credit: Option<LyricCredit>,
 }
@@ -95,7 +112,9 @@ struct LyricCredit {
 }
 
 impl LyricLine {
-    pub fn from_lyrics(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32) -> Self {
+    pub(super) fn from_lyrics(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, advance_ms: i32) -> Self {
+        let advance_ms = normalize_lyric_advance(advance_ms);
+        let clock_ms = clock_ms.saturating_add(advance_ms);
         // Keep one previous sung line and several upcoming ones; skip instrumental
         // markers, but preserve their timing gaps. Never send the whole lyrics file.
         let sung = |line: &crate::lyrics::Line| !line.instrumental && (!line.text.trim().is_empty() || line.parts.iter().any(|p| !p.text.trim().is_empty()));
@@ -126,7 +145,7 @@ impl LyricLine {
             url: u.song_url(),
             submitter: u.submitter.as_ref().map(|(name, key)| (name.clone(), crate::lyrics::UnisonCredit::submitter_url(key))),
         });
-        Self { key: format!("{id}:{}", lyrics.provider.key()), clock_ms, lines, credit }
+        Self { key: format!("{id}:{}", lyrics.provider.key()), clock_ms, advance_ms, lines, credit }
     }
 }
 
@@ -352,16 +371,39 @@ mod tests {
             ..Default::default()
         }).collect();
         let mut lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::PortatoRich, language: None, songwriters: vec![], unison: None };
-        let first = LyricLine::from_lyrics("test", &lyrics, -500);
+        let first = LyricLine::from_lyrics("test", &lyrics, -500, 0);
         assert_eq!(first.lines[0].index, 0);
         assert_eq!(first.clock_ms, -500);
-        let window = LyricLine::from_lyrics("test", &lyrics, 6500);
+        let window = LyricLine::from_lyrics("test", &lyrics, 6500, 0);
         assert_eq!(window.lines.iter().map(|line| line.index).collect::<Vec<_>>(), vec![2, 3, 5, 6, 7]);
         assert_eq!(window.lines[1].parts[0].start_ms, 6000);
         assert_eq!(window.lines[1].end_ms, 7500);
         assert!(window.credit.is_none());
+        let advanced = LyricLine::from_lyrics("test", &lyrics, 5300, 800);
+        assert_eq!(advanced.clock_ms, 6100);
+        assert_eq!(advanced.advance_ms, 800);
+        assert_eq!(advanced.lines[1].index, 3);
+        let delayed = LyricLine::from_lyrics("test", &lyrics, 6500, -800);
+        assert_eq!(delayed.clock_ms, 5700);
+        assert_eq!(delayed.lines[1].index, 2);
         lyrics.unison = Some(crate::lyrics::UnisonCredit { video_id: "test".into(), submitter: Some(("Contributor".into(), "key".into())) });
-        assert_eq!(LyricLine::from_lyrics("test", &lyrics, 6500).credit.unwrap().label, "Unison");
+        assert_eq!(LyricLine::from_lyrics("test", &lyrics, 6500, 0).credit.unwrap().label, "Unison");
+    }
+
+    #[test]
+    fn lyric_advance_is_bounded_quantized_and_persistent() {
+        let old: PluginPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(lyric_advance_ms(None), 800);
+        assert_eq!(lyric_advance_ms(Some(&old)), 800);
+        assert_eq!(normalize_lyric_advance(i32::MAX), 2000);
+        assert_eq!(normalize_lyric_advance(i32::MIN), -2000);
+        assert_eq!(normalize_lyric_advance(-827), -850);
+        assert_eq!(normalize_lyric_advance(823), 800);
+        let mut prefs = PluginPrefs::default();
+        prefs.overlay_lyric_advance_ms = Some(-450);
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let restored: PluginPrefs = serde_json::from_str(&saved).unwrap();
+        assert_eq!(lyric_advance_ms(Some(&restored)), -450);
     }
 
     #[test]

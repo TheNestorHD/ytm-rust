@@ -522,3 +522,6 @@ settings-lua-obs = OBS Overlays
 settings-lua-obs-desc = Instala la extensión para fuentes de navegador de canción actual, portada, progreso y letra. Detén los plugins activos antes de instalar.
 settings-lua-installed = Instalado
 settings-lua-obs-permission = Sirve metadatos y la línea de letra actual en una dirección HTTP local de solo lectura. Las URL contienen un token privado: no las publiques ni compartas.
+
+settings-lua-obs-lyric-offset = Sincronización de letras de OBS (ms)
+settings-lua-obs-lyric-offset-desc = Los valores positivos adelantan las letras y los negativos las retrasan. Se aplica en tiempo real, sin cambiar el reproductor. Doble clic para restablecer a 0.

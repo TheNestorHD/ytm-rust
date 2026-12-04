@@ -5,7 +5,7 @@
 mod host;
 mod overlay;
 pub use host::{Setting, SettingKind};
-pub use overlay::LyricLine;
+pub use overlay::{LYRIC_ADVANCE_MIN_MS, LYRIC_ADVANCE_MAX_MS, LYRIC_ADVANCE_STEP_MS};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -208,6 +208,7 @@ pub struct Row {
     pub permissions: Vec<String>,
     pub remembered: bool,
     pub settings: Vec<(Setting, String)>,
+    pub lyric_advance_ms: Option<i32>,
     pub history: Vec<String>,
     pub copies: Vec<(String, String)>,
 }
@@ -360,6 +361,18 @@ impl Manager {
         }
     }
 
+    /// Host-managed live setting. Independent of Lua's startup-only settings and
+    /// of the source fingerprint, so existing approved plugins keep their URLs.
+    pub fn set_lyric_advance_ms(&mut self, id: &str, value: i32) {
+        if !self.entries.iter().any(|e| e.manifest.id == id && e.manifest.has("obs_overlay")) {
+            return;
+        }
+        self.prefs.entry(id.to_owned()).or_default().overlay_lyric_advance_ms =
+            Some(overlay::normalize_lyric_advance(value));
+        // Publish the newly selected timing on the next UI update.
+        self.next_poll = None;
+    }
+
     pub fn folder(&self) -> &Path { &self.folder }
     pub fn scanned(&self) -> bool { self.scanned }
 
@@ -380,11 +393,15 @@ impl Manager {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
     }
 
-    pub fn publish_overlay(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyric: Option<&LyricLine>) {
-        for w in self.entries.iter().filter_map(|e| e.worker.as_ref()).filter(|w| w.accepting()) {
-            if let Some(overlay) = &w.overlay {
-                overlay.publish(snap, position_ms, speed, lyric);
-            }
+    pub fn publish_overlay(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyrics: Option<(&str, &crate::lyrics::Lyrics, i32)>) {
+        for entry in &self.entries {
+            let Some(w) = entry.worker.as_ref().filter(|w| w.accepting()) else { continue; };
+            let Some(bridge) = &w.overlay else { continue; };
+            let advance = overlay::lyric_advance_ms(self.prefs.get(&entry.manifest.id));
+            // Pick the timed lines using the compensated clock, not the native clock.
+            // Each plugin keeps its own preference; no window is shared across offsets.
+            let lyric = lyrics.map(|(id, lyrics, clock_ms)| overlay::LyricLine::from_lyrics(id, lyrics, clock_ms, advance));
+            bridge.publish(snap, position_ms, speed, lyric.as_ref());
         }
     }
 
@@ -485,6 +502,7 @@ impl Manager {
                 permissions: e.manifest.permissions.clone(),
                 remembered: self.prefs.get(&e.manifest.id).and_then(|p| p.approval.as_deref()) == Some(e.fingerprint.as_str()),
                 settings: e.manifest.settings.iter().map(|s| (s.clone(), self.prefs.get(&e.manifest.id).map_or_else(|| s.default.clone(), |p| p.value(s)))).collect(),
+                lyric_advance_ms: e.manifest.has("obs_overlay").then(|| overlay::lyric_advance_ms(self.prefs.get(&e.manifest.id))),
                 history: report.history.into_iter().collect(),
                 copies: report.copies.into_iter().collect(),
             }

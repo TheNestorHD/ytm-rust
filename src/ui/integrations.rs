@@ -231,14 +231,12 @@ impl App {
                 let lyrics = set.get(self.lyric_prefs.choose(id, set)?)?;
                 if lyrics.sync == crate::lyrics::Sync::None { return None; }
                 let pos = position.as_secs_f64() - self.audio.status.lyric_latency().as_secs_f64();
-                // OBS renders through a separate browser source. Advance only its lyric
-                // clock to compensate for the observed delay, without changing native lyrics
-                // or the playback position sent to the other overlays.
-                const OBS_LYRIC_ADVANCE_MS: i32 = 800;
+                // The host applies each OBS plugin's live timing compensation when
+                // building its window. The native player keeps its original lyric clock.
                 let t = ((pos - self.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word)) * 1000.0) as i32;
-                Some(crate::plugins::LyricLine::from_lyrics(id, lyrics, t.saturating_add(OBS_LYRIC_ADVANCE_MS)))
+                Some((id.as_str(), lyrics, t))
             });
-            self.plugins.publish_overlay(&snap, position.as_millis().min(u64::MAX as u128) as u64, self.audio.status.speed(), lyric.as_ref());
+            self.plugins.publish_overlay(&snap, position.as_millis().min(u64::MAX as u128) as u64, self.audio.status.speed(), lyric);
         }
         self.plugins.publish(snap);
     }

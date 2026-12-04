@@ -190,10 +190,13 @@ function apply(data){
       // Only transient HTTP failures may retain the previous visual state.
       clearLyrics();timeline=null;lyricClock=null;show(false);return;
     }
+    const offsetChanged=!!timeline&&Number(timeline.advance_ms||0)!==Number(nextTimeline.advance_ms||0);
     const lyricReset=changed||seek||!timeline||timeline.key!==nextTimeline.key||!!lyricClock&&Math.abs(nextTimeline.clock_ms-predict(lyricClock,now))>550;
     if(lyricReset)clearLyrics();
     timeline=nextTimeline;
-    lyricClock=reanchor(lyricClock,timeline.clock_ms,now,rate,lyricReset);
+    // Apply slider changes at once rather than slowly correcting a deliberate
+    // offset as though it were ordinary sampling jitter.
+    lyricClock=reanchor(lyricClock,timeline.clock_ms,now,rate,lyricReset||offsetChanged);
     const credit=timeline.credit;
     hidden($("credit"),!credit);
     $("lyrics").classList.toggle("has-credit",!!credit);

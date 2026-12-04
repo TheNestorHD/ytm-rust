@@ -631,3 +631,6 @@ settings-lua-obs = OBS Overlays
 settings-lua-obs-desc = Install the extension for now playing, cover art, progress and lyrics browser sources. Stop active plugins before installing.
 settings-lua-installed = Installed
 settings-lua-obs-permission = Serves metadata and the current lyric line on a read-only local HTTP listener. URLs contain a private token: do not publish or share them.
+
+settings-lua-obs-lyric-offset = OBS lyrics offset (ms)
+settings-lua-obs-lyric-offset-desc = Positive values advance the lyrics; negative values delay them. Applies live, without changing the player. Double-click to reset to 0.

@@ -3648,6 +3648,20 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
                     if ui.checkbox(&mut on, "").changed() { app.plugins.remember(&row.id, on); }
                 });
             });
+            if let Some(advance_ms) = row.lyric_advance_ms {
+                divider(ui);
+                let name = tr!("settings-lua-obs-lyric-offset");
+                setting_row_wide(ui, name, Some(tr!("settings-lua-obs-lyric-offset-desc")), SLIDER_W, |ui| {
+                    use crate::plugins::{LYRIC_ADVANCE_MIN_MS, LYRIC_ADVANCE_MAX_MS, LYRIC_ADVANCE_STEP_MS};
+                    let mut value = advance_ms as f32;
+                    let range = (LYRIC_ADVANCE_MIN_MS as f32, LYRIC_ADVANCE_MAX_MS as f32, LYRIC_ADVANCE_STEP_MS as f32);
+                    let label = |v: f32| if v == 0.0 { "0".to_owned() } else { format!("{:+.0}", v) };
+                    if step_slider_home(ui, &mut value, range, Some(0.0), Some(0.0), label, name).changed() {
+                        app.plugins.set_lyric_advance_ms(&row.id, value.round() as i32);
+                        ui.ctx().request_repaint();
+                    }
+                });
+            }
             for (setting, stored) in &row.settings {
                 divider(ui);
                 setting_row(ui, &setting.label, Some(tr!("settings-lua-settings-note")), |ui| {
