@@ -41,6 +41,7 @@ mod lyrics;
 mod lyrics_cache;
 mod m4a;
 mod mp3;
+mod plugins;
 mod media;
 mod model;
 mod node;

@@ -464,6 +464,7 @@ pub struct App {
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
+    plugins: crate::plugins::Manager,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
@@ -1082,6 +1083,7 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let plugins = crate::plugins::Manager::new(backend.data_dir());
         let mut app = Self {
             backend,
             audio,
@@ -1095,6 +1097,7 @@ impl App {
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
+            plugins,
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
@@ -2062,6 +2065,7 @@ impl eframe::App for App {
             self.restore_art();
         }
         self.sync_remote(ctx);
+        self.sync_plugins(ctx);
         self.sync_tempo();
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);

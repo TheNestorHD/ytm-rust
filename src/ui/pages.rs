@@ -1839,6 +1839,7 @@ pub(super) enum SettingsTab {
     Discord,
     General,
     Downloads,
+    Plugins,
     Shortcuts,
     Advanced,
     About,
@@ -1867,7 +1868,7 @@ mod tab_icons {
 
 impl SettingsTab {
     /// In the order they're listed.
-    pub(super) const ALL: [Self; 18] = [
+    pub(super) const ALL: [Self; 19] = [
         Self::Playback,
         Self::Sound,
         Self::Equalizer,
@@ -1883,6 +1884,7 @@ impl SettingsTab {
         Self::Discord,
         Self::General,
         Self::Downloads,
+        Self::Plugins,
         Self::Shortcuts,
         Self::Advanced,
         Self::About,
@@ -1895,7 +1897,7 @@ impl SettingsTab {
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
             (tr!("settings-group-look"), &[Themes, Appearance, Mini, AppIcon]),
             (tr!("settings-group-accounts"), &[Account, Connections, Discord]),
-            (tr!("settings-group-app"), &[General, Downloads, Shortcuts, Advanced, About]),
+            (tr!("settings-group-app"), &[General, Downloads, Plugins, Shortcuts, Advanced, About]),
         ]
     }
 
@@ -1917,6 +1919,7 @@ impl SettingsTab {
             Self::Discord => "Discord",
             Self::General => tr!("settings-general"),
             Self::Downloads => tr!("settings-downloads"),
+            Self::Plugins => tr!("settings-lua-plugins"),
             Self::Shortcuts => tr!("settings-keyboard-shortcuts"),
             Self::Advanced => tr!("settings-advanced"),
             Self::About => tr!("settings-about"),
@@ -1941,6 +1944,7 @@ impl SettingsTab {
             Self::Discord => Path(tab_icons::GAMEPAD),
             Self::General => Glyph(icon::SETTINGS),
             Self::Downloads => Glyph(icon::DOWNLOAD),
+            Self::Plugins => Path(tab_icons::WRENCH),
             Self::Shortcuts => Path(tab_icons::KEYBOARD),
             Self::Advanced => Path(tab_icons::WRENCH),
             Self::About => Path(tab_icons::INFO),
@@ -2316,6 +2320,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_window(app, ui);
         }
         SettingsTab::Downloads => settings_downloads(app, ui),
+        SettingsTab::Plugins => settings_lua_plugins(app, ui),
         SettingsTab::Shortcuts => {
             super::hotkeys::settings_section(app, ui);
             settings_shortcuts(ui);
@@ -3472,6 +3477,97 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 app.sidebar_collapsed = !app.sidebar_collapsed;
             }
         });
+    });
+}
+
+/// Settings › Plugins. Source code is read only when explicitly scanning this folder;
+/// enabling runs the reviewed, in-memory copy, not whatever a file becomes later.
+fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
+    use crate::plugins::Phase;
+    if !filtering() && !app.plugins.scanned() {
+        app.plugins.refresh();
+    }
+    let running = app.plugins.has_workers();
+    let rows = app.plugins.rows();
+    settings_section(ui, tr!("settings-lua-plugins"), None, Some(tr!("settings-lua-note")), |ui| {
+        let folder = app.plugins.folder().display().to_string();
+        setting_row(ui, tr!("settings-lua-folder"), Some(&folder), |ui| {
+            if pill(ui, tr!("settings-lua-open"), None, false).clicked() {
+                if let Err(e) = app.plugins.open_folder() {
+                    app.toast(e.to_string());
+                }
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-lua-refresh"), Some(tr!("settings-lua-refresh-desc")), |ui| {
+            ui.add_enabled_ui(!running, |ui| {
+                if pill(ui, tr!("settings-lua-refresh"), None, false).clicked() {
+                    app.plugins.refresh();
+                }
+            });
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-lua-example"), Some(tr!("settings-lua-example-desc")), |ui| {
+            ui.add_enabled_ui(!running, |ui| {
+                if pill(ui, tr!("settings-lua-install"), None, false).clicked() {
+                    if let Err(e) = app.plugins.install_example() {
+                        app.toast(e.to_string());
+                    }
+                }
+            });
+        });
+        if !filtering() {
+            if rows.is_empty() {
+                ui.label(tr!("settings-lua-empty"));
+            }
+            for error in app.plugins.scan_errors() {
+                ui.label(error);
+            }
+        }
+        for row in rows {
+            divider(ui);
+            let title = format!("{} · {}", row.name, row.id);
+            let phase = match row.phase {
+                Phase::Disabled => tr!("settings-lua-disabled"),
+                Phase::Starting => tr!("settings-lua-starting"),
+                Phase::Running => tr!("settings-lua-running"),
+                Phase::Stopping => tr!("settings-lua-stopping"),
+                Phase::Failed => tr!("settings-lua-failed"),
+            };
+            let permission = if row.control { tr!("settings-lua-control") } else { tr!("settings-lua-readonly") };
+            let mut desc = format!("{} · {} · {}\n{}", row.version, phase, permission, row.description);
+            if !row.last_log.is_empty() {
+                desc.push_str(&format!("\n{}: {}", tr!("settings-lua-log"), row.last_log));
+            }
+            if !row.error.is_empty() {
+                desc.push_str(&format!("\n{}", row.error));
+            }
+            if row.dropped > 0 {
+                desc.push_str(&format!("\n{}: {}", tr!("settings-lua-dropped"), row.dropped));
+            }
+            setting_row(ui, &title, Some(&desc), |ui| {
+                if row.can_start {
+                    if pill(ui, tr!("settings-lua-enable"), None, false).clicked() {
+                        if let Err(e) = app.plugins.enable(&row.id) {
+                            app.toast(e.to_string());
+                        }
+                    }
+                } else {
+                    ui.add_enabled_ui(row.can_stop, |ui| {
+                        if pill(ui, tr!("settings-lua-disable"), None, false).clicked() {
+                            app.plugins.disable(&row.id);
+                        }
+                    });
+                    ui.add_enabled_ui(row.phase == Phase::Running, |ui| {
+                        if pill(ui, tr!("settings-lua-action"), None, false).clicked() {
+                            if let Err(e) = app.plugins.action(&row.id) {
+                                app.toast(e.to_string());
+                            }
+                        }
+                    });
+                }
+            });
+        }
     });
 }
 

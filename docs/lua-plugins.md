@@ -1,0 +1,106 @@
+# Local Lua plugins — experimental API v1
+
+Lua 5.4 is statically built with mlua's vendored feature. No external Lua installation,
+browser, or additional process is required. Plugins are experimental and disabled on
+every launch; there is no automatic execution or installation from the internet.
+
+## Install and test
+
+Open Settings > Plugins. Use Install example, then Enable. The last message changes
+when a track or playback state changes, or a song is saved. Run action calls the example's
+manual callback. Disable stops the worker. To modify a plugin, disable all workers, edit
+its files, then Refresh. Enabling executes the exact source read during the last scan.
+The example installer refuses to overwrite an existing folder.
+
+## Plugin format
+
+Each plugin has its own folder in the app data directory's plugins folder. The folder
+name must equal the manifest ID. Only manifest.json and main.lua are read.
+
+Example manifest:
+
+~~~json
+{
+  "id": "my-plugin",
+  "name": "My plugin",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "My playback extension",
+  "permissions": []
+}
+~~~
+
+IDs use lowercase ASCII letters, digits, dots, underscores and hyphens. The maximum
+source size is 128 KiB and the manifest is limited to 16 KiB. The only optional
+permission is "playback_control"; enabling a plugin with that permission grants
+manual playback commands, clearly shown in its row.
+
+## Callbacks
+
+All are optional. Globals that share a callback name must be functions or nil.
+
+| Callback | Argument(s) |
+| --- | --- |
+| on_load | none, after the script is loaded |
+| on_track_changed | track table or nil; first snapshot and subsequent metadata changes |
+| on_playback_state_changed | state string, snapshot table |
+| on_tick | changed snapshot, usually about once a second during playback |
+| on_download_finished | track table, for new files saved by the downloader |
+| on_action | most recent snapshot or nil; explicit Run action button |
+| on_unload | none; best effort on normal disable, not after an error |
+
+A track contains id, title, artist and album (nil if unavailable). A snapshot has
+track (or nil), state (idle/buffering/playing/paused), position_ms (rounded to a
+second), duration_ms, and volume (0..1). Events describe player state, not evidence
+of a completed listening session. Downloads are best-effort and coalesced by song
+as in the existing index. The queues are bounded; busy plugins can drop events.
+Plugins receive independent Lua tables, not references to the application.
+
+Host API:
+- ytm.api_version: 1
+- ytm.log(message): update the last message in the plugin row (512 characters).
+- ytm.command("toggle" / "next" / "previous"): requires the playback_control
+  permission AND a direct user click on Run action. One command per successful
+  callback. No automatic commands from playback events.
+
+Example manual controller:
+
+~~~lua
+function on_action(snapshot)
+    ytm.command("toggle")
+end
+~~~
+
+## Boundaries and limits
+
+Each enabled plugin gets its own Lua VM and worker thread, with a 4 MiB Lua
+allocator limit. VM callbacks have an approximately 100,000-instruction budget
+and a 25 ms elapsed-time check at instruction hooks. A callback error stops that
+plugin and shows its error. No Lua VM runs on the audio, UI or network threads.
+With all plugins disabled there are no plugin worker threads or periodic polling.
+
+No access to host files, network, native modules, processes, credentials, cookies
+or account tokens. OS, I/O, package, debug, coroutine, dynamic loading, protected
+calls, metatable mutation and string pattern operations are excluded. Source
+chunks are text-only. Limits are not hard real-time limits: native C library
+operations and the Lua parser may not be interruptible by instruction hooks.
+The in-process interpreter is not an OS security boundary. Only run scripts you
+trust; sandboxing hostile third-party scripts would require separate isolation.
+Up to eight workers and 32 plugin directory entries are supported.
+
+The current API deliberately does not allow HTTP requests, direct OBS/Streamer.bot
+connections, arbitrary filesystem access, rendering UI or custom audio effects.
+These are future scoped capabilities, not implemented features.
+
+## Development and validation
+
+The first build must resolve the new dependency:
+cargo build --release
+
+Commit the generated Cargo.lock after a successful build, then use --locked for
+subsequent builds. The experimental branch intentionally does not claim a verified
+lockfile or Windows build before this step.
+
+Run cargo test plugins::tests and verify both disabled and enabled RAM/CPU. Test
+plugin enable/disable, errors, infinite loops, the example, playlist downloads,
+the manual command permission, and ordinary playback/video/MP3 regression cases.

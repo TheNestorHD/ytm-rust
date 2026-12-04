@@ -482,3 +482,28 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } descargas y contando
 }
 settings-counting-downloads = Contando descargas…
+
+
+# Extensiones Lua locales opcionales.
+settings-lua-plugins = Plugins
+settings-lua-note = Extensiones experimentales en Lua 5.4. Activa solo scripts de confianza. Los plugins empiezan desactivados en cada inicio; actívalos para esta sesión tras revisar sus permisos. La API v1 no ofrece acceso a archivos, red ni sistema.
+settings-lua-folder = Carpeta de plugins
+settings-lua-open = Abrir carpeta
+settings-lua-refresh = Actualizar plugins
+settings-lua-refresh-desc = Volver a leer manifiestos y scripts. Detén todos los plugins activos antes de actualizar.
+settings-lua-example = Plugin de ejemplo
+settings-lua-example-desc = Instala un ejemplo de solo lectura que registra eventos de reproducción, sin sobrescribir archivos existentes.
+settings-lua-install = Instalar
+settings-lua-empty = No hay plugins. Instala el ejemplo o coloca una carpeta con manifest.json y main.lua dentro de la carpeta de plugins.
+settings-lua-disabled = Desactivado
+settings-lua-starting = Iniciando
+settings-lua-running = Activo
+settings-lua-stopping = Deteniendo
+settings-lua-failed = Error
+settings-lua-control = Metadatos y control de reproducción (solo acción manual)
+settings-lua-readonly = Metadatos de reproducción de solo lectura
+settings-lua-log = Último mensaje
+settings-lua-dropped = Eventos descartados
+settings-lua-enable = Activar
+settings-lua-disable = Desactivar
+settings-lua-action = Ejecutar acción

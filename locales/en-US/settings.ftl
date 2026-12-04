@@ -591,3 +591,28 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+
+
+# Optional local Lua extensions.
+settings-lua-plugins = Plugins
+settings-lua-note = Experimental Lua 5.4 extensions. Only enable scripts you trust. Plugins start disabled at every launch; enable them for this session after reviewing their permissions. No file, network or system access in API v1.
+settings-lua-folder = Plugins folder
+settings-lua-open = Open folder
+settings-lua-refresh = Refresh plugins
+settings-lua-refresh-desc = Rescan manifests and scripts. Stop all active plugins before refreshing.
+settings-lua-example = Example plugin
+settings-lua-example-desc = Install a read-only example that logs playback events, without overwriting existing files.
+settings-lua-install = Install
+settings-lua-empty = No plugins found. Install the example or place a plugin folder containing manifest.json and main.lua in the plugins folder.
+settings-lua-disabled = Disabled
+settings-lua-starting = Starting
+settings-lua-running = Running
+settings-lua-stopping = Stopping
+settings-lua-failed = Failed
+settings-lua-control = Metadata + playback control (manual action only)
+settings-lua-readonly = Read-only playback metadata
+settings-lua-log = Last message
+settings-lua-dropped = Dropped events
+settings-lua-enable = Enable
+settings-lua-disable = Disable
+settings-lua-action = Run action

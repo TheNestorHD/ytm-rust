@@ -1,0 +1,8 @@
+{
+  "id": "now-playing-example",
+  "name": "Now playing example",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Shows playback and download events in the plugin's last message.",
+  "permissions": []
+}

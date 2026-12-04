@@ -19,12 +19,8 @@ The updater's default GitHub endpoints target this fork rather than upstream. Th
 - Compare long-running memory/CPU/GPU to the original; verify no converter process remains after a download.
 - Test M4A and Opus unchanged. Do not merge to main until verified.
 
-## Lua plugins: proposed next milestone (not implemented)
+## Lua plugins: experimental API v1
 
-Use embedded Lua 5.4 through mlua, with vendored Lua, after checking versions and updating Cargo.lock locally. No external interpreter resident in idle. Plugins disabled by default, individual enablement, restart/reload support, manifest with ID/name/version/API version, explicit permissions, per-plugin Lua state, no native extensions. Keep the UI/audio loop isolated from callbacks using bounded queues; never block the renderer, audio, or network worker. Run on a separate worker; enforce script size, memory and instruction/time budgets; disable a plugin on repeated failures. Remove io, os, debug, package, load, loadfile, dofile, require, untrusted bytecode, coroutine and unbounded facilities. A Lua sandbox is not an OS security boundary; use process isolation if hostile third-party scripts must be supported.
+See [Lua plugin documentation](lua-plugins.md). The optional local interpreter, settings page, example plugin, restricted event API and manual playback control are implemented on the separate experimental/lua-plugins branch. Compilation, the generated lockfile and runtime measurements remain to be validated locally. No HTTP, arbitrary file access or automatic plugin startup in v1.
 
-Proposed API v1: on_track_changed, on_playback_state_changed, on_download_finished; read-only snapshots with public title, artist, album, position, duration and play state; controlled playback commands only with explicit permission. Add UI controls and authenticated network permissions only after reviewing security. Never expose credentials, cookies, account tokens, arbitrary files, process execution, or direct database access.
-
-Potential plugins: OBS now-playing, Streamer.bot notifications, local automation, custom scrobbling (actual plays only), user-approved network integrations. Add a small example and unit tests for malformed manifests, infinite loops, memory exhaustion, blocked globals and cross-plugin isolation before enabling script loading.
-
-No changes to login, account behavior, advertising, playback network resolution or upstream interface are planned. Preserve GPL-3.0-only and all attribution. No automatic merge/release.
+No changes to login, advertising, audio/video decoding or upstream playback network resolution are planned. Preserve GPL-3.0-only and all attribution. No automatic merge/release.

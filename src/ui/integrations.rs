@@ -199,6 +199,34 @@ impl App {
         }
     }
 
+    /// Lua is entirely idle unless a plugin was explicitly enabled this session.
+    pub(super) fn sync_plugins(&mut self, ctx: &egui::Context) {
+        if !self.plugins.has_workers() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+        if !self.plugins.poll_due() {
+            return;
+        }
+        for command in self.plugins.take_controls() {
+            match command {
+                crate::plugins::Control::Toggle => self.toggle(),
+                crate::plugins::Control::Next => self.next(),
+                crate::plugins::Control::Previous => self.prev(),
+            }
+        }
+        let track = self.playing_track().map(crate::plugins::TrackInfo::from_track);
+        let state = if self.buffering { "buffering" } else if self.playing() { "playing" } else if track.is_some() { "paused" } else { "idle" };
+        let snap = crate::plugins::Snapshot {
+            track,
+            state,
+            position_ms: self.audio.status.position().as_millis().min(u64::MAX as u128) as u64 / 1000 * 1000,
+            duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
+            volume: (self.audio.volume() * 100.0).round() / 100.0,
+        };
+        self.plugins.publish(snap);
+    }
+
     /// Tell Last.fm and ListenBrainz what's playing, and scrobble it once it has played
     /// half its length or 4 minutes (songs under 30 s don't count). Runs every frame, like
     /// Discord's.
