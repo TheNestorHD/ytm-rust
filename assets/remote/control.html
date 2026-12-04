@@ -19,7 +19,7 @@
 <div class="sub"><button id="shuffle">Shuffle</button><button id="like">♡</button><button id="repeat">Repeat</button></div>
 <div class="volume"><label for="volume" class="sub"><span id="volume-label">Volume</span><span id="volume-value">100%</span></label><input id="volume" type="range" min="0" max="100" step="1" value="100"></div>
 </section>
-<section id="view-search" class="panel view" role="tabpanel" aria-labelledby="tab-search" hidden><p class="eyebrow">YOUTUBE MUSIC</p><h2 id="search-title">Search songs</h2><form id="search-form"><input id="query" type="search" maxlength="120" autocomplete="off" placeholder="Song or artist"><button id="search" type="submit">Search</button></form><div id="search-note"></div><div id="results"></div></section>
+<section id="view-search" class="panel view" role="tabpanel" aria-labelledby="tab-search" hidden><p class="eyebrow">YOUTUBE MUSIC</p><h2 id="search-title">Search songs</h2><form id="search-form"><input id="query" type="search" maxlength="512" autocomplete="off" placeholder="Song or artist"><button id="search" type="submit">Search</button></form><div id="search-note"></div><div id="results"></div></section>
 <section id="view-library" class="panel view" role="tabpanel" aria-labelledby="tab-library" hidden><p class="eyebrow" id="library-eyebrow">YOUR LIBRARY</p><div class="library-head"><h2 id="library-title">Playlists</h2><button id="library-refresh">Refresh</button></div><div id="library-body"></div></section>
 <div id="notice" role="status" aria-live="polite"></div><p id="foot" class="foot">Private remote · Keep this link private</p>
 <nav class="bottom-nav" aria-label="Navigation"><div class="nav-inner" role="tablist"><button class="tab" id="tab-playing" role="tab" aria-controls="view-playing" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13M9 18a3 2.5 0 1 1-3-2.5A3 2.5 0 0 1 9 18Zm12-2a3 2.5 0 1 1-3-2.5A3 2.5 0 0 1 21 16Z"/></svg><span id="nav-playing">Now playing</span></button><button class="tab" id="tab-search" role="tab" aria-controls="view-search" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span id="nav-search">Search</span></button><button class="tab" id="tab-library" role="tab" aria-controls="view-library" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h16M4 15h10M4 20h10m3-2 2-2 2 2m-2-2v5"/></svg><span id="nav-library">Playlists</span></button></div></nav>
@@ -70,11 +70,11 @@ function showPair(){
 }
 let player=null,received=0,lastGood=0,authorized=false,seekDrag=false,volumeDrag=false,resultKey="",art="";
 let pendingVolume=null,volumeTimer=null,searchPendingUntil=0,searchPendingQuery="";
-let libraryKey="",libraryPolling=false,libraryRequested=false,libraryData=null,libraryActionPending=false;
+let libraryKey="",libraryPolling=false,libraryData=null,libraryActionPending=false;
 function label(id,v){const el=$(id);v=String(v??"");if(el.textContent!==v)el.textContent=v}
 function online(on){document.body.classList.toggle("connected",on);authorized=on;$("connection").textContent=on?words.online:words.offline;for(const id of ["toggle","previous","next","seek","volume","shuffle","repeat","like","search","query"])$(id).disabled=!on;for(const b of $("results").querySelectorAll("button"))b.disabled=!on||b.dataset.pending==="1";$("library-refresh").disabled=!on||libraryActionPending;for(const b of $("library-body").querySelectorAll("button"))b.disabled=!on||b.dataset.pending==="1"||libraryActionPending}
 function lock(){
-  forgetToken();online(false);$("interface").hidden=true;libraryKey="";libraryData=null;libraryRequested=false;
+  forgetToken();online(false);$("interface").hidden=true;libraryKey="";libraryData=null;
   if(pairCode){showPair();return}
   $("pair-panel").hidden=true;$("locked").hidden=false;$("locked").textContent=words.locked;
 }
@@ -129,8 +129,14 @@ async function api(path,options={},credential=token){
 }
 async function poll(){
   if(!isToken(token)){lock();return}
-  try{const response=await api("/api/state");if(response.status===403){lock();return}if(!response.ok)throw Error();apply(await response.json())}
-  catch(_){if(!lastGood||performance.now()-lastGood>3500)online(false)}
+  const credential=token;
+  try{
+    const response=await api("/api/state",{},credential);
+    if(credential!==token)return;
+    if(response.status===403){lock();return}if(!response.ok)throw Error();
+    const data=await response.json();if(credential!==token)return;apply(data)
+  }
+  catch(_){if(credential!==token)return;if(!lastGood||performance.now()-lastGood>3500)online(false)}
   setTimeout(poll,500);
 }
 async function send(command,title=""){
@@ -138,10 +144,14 @@ async function send(command,title=""){
   const quiet=command.cmd==="volume",seq=quiet?0:++noticeSeq;
   if(!quiet)notify(t("Sending…","Enviando…"),"pending",0);
   try{
-    const response=await api("/api/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(command)});
+    const credential=token;
+    const response=await api("/api/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(command)},credential);
+    if(credential!==token)return false;
     if(response.status===403){lock();throw Error()}
+    if(response.status===429){notify(t("Player busy; try again","Reproductor ocupado; intenta de nuevo"),"error",4000);return false}
     if(!response.ok)throw Error();
     const data=await response.json(),outcome=data.outcome;
+    if(credential!==token)return false;
     const messages={
       queued:t("Added to queue","Añadida a la cola")+(title?" · "+title:""),
       requested:(command.cmd==="select"||command.cmd==="library_select")&&!command.enqueue?t("Playback requested","Reproducción solicitada")+(title?" · "+title:""):t("Action sent to player","Acción enviada al reproductor"),
@@ -163,7 +173,7 @@ async function send(command,title=""){
     };
     const ok=["queued","requested","host_requested","search_started","library_started","library_updated"].includes(outcome);
     if((!quiet&&seq===noticeSeq)||(!ok&&quiet))notify(messages[outcome]||messages.unconfirmed,outcome==="queued"?"success":ok?"pending":"error",ok?2400:4000);
-    return ok;
+    return ok?outcome:false;
   }catch(_){if(quiet||seq===noticeSeq)notify(t("No confirmation from player","Sin confirmación del reproductor"),"error",4000);return false}
 }
 function node(tag,cls,text){const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el}
@@ -186,7 +196,7 @@ function renderLibrary(data){
   const key=JSON.stringify(data);if(key===libraryKey)return;
   libraryKey=key;libraryData=data;
   const host=$("library-body");host.replaceChildren();
-  if(!data.available){libraryRequested=false;host.append(node("p","library-note",t("Sign in to YouTube Music on the PC to browse your library.","Inicia sesión en YouTube Music en la PC para ver tu biblioteca.")));return}
+  if(!data.available){host.append(node("p","library-note",t("Sign in to YouTube Music on the PC to browse your library.","Inicia sesión en YouTube Music en la PC para ver tu biblioteca.")));return}
   if(data.opened){
     const p=data.opened;const tools=node("div","library-tools");
     tools.append(actionButton("‹ "+t("Playlists","Playlists"),()=>libraryCommand({cmd:"library_back"})));
@@ -225,25 +235,27 @@ async function pollLibrary(force=false){
   if(!authorized||activeView!=="library"||libraryPolling)return;
   libraryPolling=true;
   try{
-    const response=await api("/api/library");if(response.status===403){lock();return}
+    const credential=token;
+    const response=await api("/api/library",{},credential);if(credential!==token)return;
+    if(response.status===403){lock();return}
     if(!response.ok)throw Error();
-    const data=await response.json();renderLibrary(data);
+    const data=await response.json();if(credential!==token)return;renderLibrary(data);
     if(data.available&&!data.loaded&&!data.busy&&!data.error){
-      libraryRequested=true;await send({cmd:"library_refresh"});
+      await send({cmd:"library_refresh"});
     }
   }catch(_){if(force)notify(t("Library unavailable","Biblioteca no disponible"),"error")}
   finally{libraryPolling=false}
 }
-$("library-refresh").onclick=()=>{libraryRequested=true;libraryCommand(libraryData?.opened?{cmd:"library_open",id:libraryData.opened.id}:{cmd:"library_refresh"})};
+$("library-refresh").onclick=()=>libraryCommand(libraryData?.opened?{cmd:"library_open",id:libraryData.opened.id}:{cmd:"library_refresh"});
 setInterval(()=>pollLibrary(),1000);
 async function resultAction(button,command,title){
   if(button.dataset.pending==="1")return;
   button.dataset.pending="1";button.disabled=true;button.classList.add("pending");
   const old=button.textContent;button.textContent="…";
-  const ok=await send(command,title);
+  const outcome=await send(command,title);
   button.dataset.pending="0";button.disabled=!authorized;button.classList.remove("pending");
   button.textContent=old;
-  if(ok&&command.enqueue){button.classList.add("confirmed");setTimeout(()=>button.classList.remove("confirmed"),900)}
+  if(outcome==="queued"){button.classList.add("confirmed");setTimeout(()=>button.classList.remove("confirmed"),900)}
 }
 for(const id of ["toggle","previous","next","shuffle","repeat"])$(id).onclick=()=>send({cmd:id});
 $("like").onclick=()=>{const tr=current();if(tr)send({cmd:"like",id:tr.id})};

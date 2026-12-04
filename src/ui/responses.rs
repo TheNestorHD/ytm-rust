@@ -1076,6 +1076,8 @@ impl App {
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
+        let epoch = self.backend.api().epoch();
+        for remote in self.plugins.web_remote_handles() { remote.sync_account(epoch, v); }
         self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;

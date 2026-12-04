@@ -19,6 +19,7 @@ const PAGE: &str = include_str!("../../assets/remote/control.html");
 const MAX_HEADER: usize = 8192;
 const MAX_BODY: usize = 4096;
 const MAX_RESPONSE: usize = 256 * 1024;
+const MAX_LIBRARY_RESPONSE: usize = 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_millis(400);
 const COMMAND_TTL: Duration = Duration::from_secs(3);
 const MAX_COMMANDS: usize = 32;
@@ -149,7 +150,7 @@ fn command(body: &[u8]) -> Option<Command> {
         Incoming::Like { id } if valid_id(&id) => Command::Like { id },
         Incoming::Shuffle => Command::Shuffle,
         Incoming::Repeat => Command::Repeat,
-        Incoming::Search { query } if !query.trim().is_empty() && query.len() <= 256 && !query.chars().any(char::is_control) => Command::Search { query: query.trim().to_owned() },
+        Incoming::Search { query } if !query.trim().is_empty() && query.len() <= 512 && !query.chars().any(char::is_control) => Command::Search { query: query.trim().to_owned() },
         Incoming::Select { ticket, id, enqueue } if ticket > 0 && valid_id(&id) => Command::Select { ticket, id, enqueue },
         Incoming::LibraryRefresh => Command::LibraryRefresh,
         Incoming::LibraryCatalogPage { page } if page < 10000 => Command::LibraryCatalogPage { page },
@@ -215,7 +216,7 @@ impl Shared {
     fn library_json(&self) -> Option<String> {
         let state = self.state.lock().ok()?;
         let json = serde_json::to_string(&state.library.view()).ok()?;
-        (json.len() <= MAX_RESPONSE).then_some(json)
+        (json.len() <= MAX_LIBRARY_RESPONSE).then_some(json)
     }
 }
 
@@ -247,8 +248,12 @@ impl Handle {
             if at.elapsed() > COMMAND_TTL {
                 let _ = receipt.try_send("expired"); return None;
             }
-            if !self.shared.auth.lock().is_ok_and(|a| a.has_device(&device)) {
-                let _ = receipt.try_send("revoked"); return None;
+            // Pairing writes the authorization store to disk. Do not wait for
+            // that I/O from the player/UI thread.
+            match self.shared.auth.try_lock() {
+                Ok(auth) if auth.has_device(&device) => {}
+                Ok(_) => { let _ = receipt.try_send("revoked"); return None; }
+                Err(_) => { let _ = receipt.try_send("busy"); return None; }
             }
             Some((command, receipt))
         }).collect()
