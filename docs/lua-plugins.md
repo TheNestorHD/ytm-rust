@@ -116,3 +116,7 @@ Copy the directory examples/plugins/stream-api-example to the app's plugins fold
 ## API v1, revision 3 (OBS branch)
 
 The opt-in `obs_overlay` permission adds `ytm.overlay_url(kind)` for four host-owned local browser sources: now-playing, cover, progress and lyrics. It does not provide arbitrary network or file access. See [OBS Overlays](obs-overlays.md) for setup, security boundaries and tests. The existing WebSocket and queue remain unchanged.
+
+## API v1 revision 4 (Remote Control branch)
+
+The opt-in `web_remote` permission enables a native, bounded, token-authenticated HTTP listener and built-in browser remote. It is local-only by default; LAN requires explicit plugin configuration. Native QR pairing is drawn inside the settings page. No arbitrary Lua sockets are added. See [Remote Control](web-remote.md). The existing Stream Deck WebSocket and OBS transport remain separate and unchanged. Queue browsing is deferred.

@@ -4,6 +4,8 @@
 
 mod host;
 mod overlay;
+mod web_remote;
+pub use web_remote::{Command as WebCommand, Pairing as WebPairing, PlayerState as WebPlayerState};
 pub use host::{Setting, SettingKind};
 pub use overlay::{LYRIC_ADVANCE_MIN_MS, LYRIC_ADVANCE_MAX_MS, LYRIC_ADVANCE_STEP_MS};
 
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const API_VERSION: u32 = 1;
-const API_REVISION: u32 = 3;
+const API_REVISION: u32 = 4;
 const MAX_PLUGINS: usize = 32;
 const MAX_ACTIVE: usize = 8;
 const MAX_SOURCE: usize = 128 * 1024;
@@ -54,7 +56,7 @@ impl Manifest {
         anyhow::ensure!(!self.version.trim().is_empty() && self.version.len() <= 32, "invalid plugin version");
         anyhow::ensure!(self.description.len() <= 512, "plugin description too long");
         anyhow::ensure!(self.api_version == API_VERSION, "unsupported plugin API version");
-        let allowed = ["playback_control", "storage", "obs_overlay"];
+        let allowed = ["playback_control", "storage", "obs_overlay", "web_remote"];
         let mut seen = std::collections::HashSet::new();
         anyhow::ensure!(self.permissions.len() <= allowed.len() && self.permissions.iter().all(|p| allowed.contains(&p.as_str()) && seen.insert(p)),
             "unsupported or duplicate plugin permission");
@@ -209,6 +211,7 @@ pub struct Row {
     pub remembered: bool,
     pub settings: Vec<(Setting, String)>,
     pub lyric_advance_ms: Option<i32>,
+    pub web_pairing: Option<WebPairing>,
     pub history: Vec<String>,
     pub copies: Vec<(String, String)>,
 }
@@ -220,6 +223,7 @@ struct Worker {
     control: Arc<Mutex<Option<Control>>>,
     host: host::Shared,
     overlay: Option<overlay::Handle>,
+    web_remote: Option<web_remote::Handle>,
     join: JoinHandle<()>,
     last: Option<Snapshot>,
     dropped: usize,
@@ -244,10 +248,16 @@ impl Worker {
         } else {
             (None, None)
         };
+        let (web_bridge, web_remote) = if entry.manifest.has("web_remote") {
+            let config = web_remote::Config::from_prefs(&entry.manifest, prefs)?;
+            let (bridge, handle) = web_remote::Bridge::start(config, stop.clone())?;
+            (Some(bridge), Some(handle))
+        } else { (None, None) };
         let services = host.clone();
         let join = thread::Builder::new().name(format!("lua-{}", entry.manifest.id)).spawn(move || {
             // Dropping the guard stops the listener even if Lua fails to load or panics.
             let _bridge = bridge;
+            let _web_bridge = web_bridge;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 run(&source, allowed, &rx, st.clone(), rp.clone(), ctl, services)
                     .map_err(|e| e.to_string().chars().take(1200).collect::<String>())
@@ -260,7 +270,7 @@ impl Worker {
                 Err(_) => { r.phase = Phase::Failed; r.error = "Lua worker panicked".into(); }
             }
         })?;
-        Ok(Self { tx, stop, report, control, host, overlay, join, last: None, dropped: 0 })
+        Ok(Self { tx, stop, report, control, host, overlay, web_remote, join, last: None, dropped: 0 })
     }
 
     fn alive(&self) -> bool {
@@ -389,6 +399,11 @@ impl Manager {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(Worker::alive))
     }
 
+    pub fn web_remote_handles(&self) -> Vec<web_remote::Handle> {
+        self.entries.iter().filter_map(|e| e.worker.as_ref())
+            .filter(|w| w.accepting()).filter_map(|w| w.web_remote.clone()).collect()
+    }
+
     pub fn needs_overlay(&self) -> bool {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
     }
@@ -441,6 +456,24 @@ impl Manager {
                 Err(e) => self.errors.push(format!("{}: {e}", dir.file_name().to_string_lossy())),
             }
         }
+        Ok(())
+    }
+
+    pub fn install_web_remote(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.has_workers(), "stop all plugins first");
+        fs::create_dir_all(&self.folder)?;
+        let dir = self.folder.join("remote-control");
+        fs::create_dir(&dir).map_err(|e| anyhow::anyhow!("Remote Control folder: {e} (existing files were not overwritten)"))?;
+        let saved = (|| -> std::io::Result<()> {
+            fs::write(dir.join("manifest.json"), include_str!("../examples/plugins/remote-control/manifest.json"))?;
+            fs::write(dir.join("main.lua"), include_str!("../examples/plugins/remote-control/main.lua"))?;
+            Ok(())
+        })();
+        if let Err(e) = saved {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(e.into());
+        }
+        self.refresh();
         Ok(())
     }
 
@@ -503,6 +536,7 @@ impl Manager {
                 remembered: self.prefs.get(&e.manifest.id).and_then(|p| p.approval.as_deref()) == Some(e.fingerprint.as_str()),
                 settings: e.manifest.settings.iter().map(|s| (s.clone(), self.prefs.get(&e.manifest.id).map_or_else(|| s.default.clone(), |p| p.value(s)))).collect(),
                 lyric_advance_ms: e.manifest.has("obs_overlay").then(|| overlay::lyric_advance_ms(self.prefs.get(&e.manifest.id))),
+                web_pairing: w.filter(|w| w.accepting()).and_then(|w| w.web_remote.as_ref()).map(|r| r.pairing().clone()),
                 history: report.history.into_iter().collect(),
                 copies: report.copies.into_iter().collect(),
             }

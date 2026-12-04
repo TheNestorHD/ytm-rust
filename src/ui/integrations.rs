@@ -215,6 +215,62 @@ impl App {
                 crate::plugins::Control::Previous => self.prev(),
             }
         }
+        let web_remotes = self.plugins.web_remote_handles();
+        for remote in &web_remotes {
+            use crate::plugins::WebCommand;
+            for command in remote.drain() {
+                match command {
+                    WebCommand::Toggle => self.toggle(),
+                    WebCommand::Next => self.next(),
+                    WebCommand::Previous => self.prev(),
+                    WebCommand::Volume(value) => self.audio.set_volume(value),
+                    WebCommand::Seek { id, position_ms } => {
+                        if self.playing_id() == Some(id.as_str()) {
+                            let duration = self.audio.status.duration_ms.load(Ordering::Relaxed);
+                            if duration > 0 {
+                                self.apply(super::Action::Seek(position_ms.min(duration) as f32 / 1000.0));
+                            }
+                        }
+                    }
+                    WebCommand::Like { id } => {
+                        if self.playing_id() == Some(id.as_str()) {
+                            if let Some(action) = self.heard_like_action(!self.heard_liked()) {
+                                self.apply(action);
+                            }
+                        }
+                    }
+                    WebCommand::Shuffle => self.toggle_shuffle(),
+                    WebCommand::Repeat => {
+                        if !self.jam.guest() { self.queue.repeat = self.queue.repeat.next(); }
+                    }
+                    WebCommand::Search { query } => {
+                        if let Some(ticket) = remote.begin_search(&query) {
+                            let remote = remote.clone();
+                            let api = self.backend.api();
+                            let auth = self.logged_in;
+                            let hide_explicit = self.hide_explicit;
+                            self.backend.spawn(async move {
+                                let result = tokio::time::timeout(Duration::from_secs(15),
+                                    crate::ytm::search_songs_page(&api, &query, auth)).await;
+                                let result = match result {
+                                    Ok(Ok(page)) => Ok(page.tracks.into_iter().filter(|t| !hide_explicit || !t.explicit).take(20).collect()),
+                                    _ => Err("Search failed or timed out".to_owned()),
+                                };
+                                remote.finish_search(ticket, result);
+                            });
+                        }
+                    }
+                    WebCommand::Select { ticket, id, enqueue } => {
+                        if let Some(track) = remote.result_track(ticket, &id) {
+                            if !self.hide_explicit || !track.explicit {
+                                if enqueue { self.apply(super::Action::Enqueue(track)); }
+                                else { self.play_linked(track); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let track = self.playing_track().map(crate::plugins::TrackInfo::from_track);
         let state = if self.buffering { "buffering" } else if self.playing() { "playing" } else if track.is_some() { "paused" } else { "idle" };
         let snap = crate::plugins::Snapshot {
@@ -242,6 +298,21 @@ impl App {
                 Some((id.as_str(), lyrics, t, roman))
             });
             self.plugins.publish_overlay(&snap, position.as_millis().min(u64::MAX as u128) as u64, self.audio.status.speed(), lyric);
+        }
+        for remote in &web_remotes {
+            let state = crate::plugins::WebPlayerState {
+                snapshot: snap.clone(),
+                position_ms: self.audio.status.position_smooth().as_millis().min(u64::MAX as u128) as u64,
+                speed: self.audio.status.speed(),
+                liked: self.heard_liked(),
+                shuffle: self.queue.shuffled(),
+                repeat: match self.queue.repeat {
+                    super::Repeat::Off => "off",
+                    super::Repeat::All => "all",
+                    super::Repeat::One => "one",
+                },
+            };
+            remote.publish(state);
         }
         self.plugins.publish(snap);
     }

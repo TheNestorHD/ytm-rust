@@ -1,0 +1,424 @@
+//! Opt-in browser remote. The token is carried in a URL fragment for pairing
+//! and an Authorization header for API calls. No CORS, arbitrary paths, account
+//! credentials, queue browsing, or automatic firewall changes.
+use super::{Manifest, Snapshot, TrackInfo, host::PluginPrefs};
+use crate::model::Track;
+use crossbeam_channel::{Receiver, Sender, bounded};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+const PAGE: &str = include_str!("../../assets/remote/control.html");
+const MAX_HEADER: usize = 8192;
+const MAX_BODY: usize = 4096;
+const MAX_RESPONSE: usize = 256 * 1024;
+const IO_TIMEOUT: Duration = Duration::from_millis(400);
+const COMMAND_TTL: Duration = Duration::from_secs(3);
+const MAX_COMMANDS: usize = 32;
+
+pub(super) struct Config {
+    ip: Ipv4Addr,
+    port: u16,
+    lan: bool,
+}
+
+impl Config {
+    pub(super) fn from_prefs(manifest: &Manifest, prefs: &PluginPrefs) -> anyhow::Result<Self> {
+        let get = |key: &str| manifest.settings.iter().find(|s| s.key == key).map(|s| prefs.value(s)).unwrap_or_default();
+        let lan = get("access") == "lan";
+        let port = get("port").parse::<u16>().ok().filter(|p| (26550..=26554).contains(p)).unwrap_or(26550);
+        let ip = if lan {
+            let typed = get("ipv4");
+            if typed.trim().is_empty() {
+                // UDP connect chooses a local interface; no datagram is sent.
+                let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+                socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
+                match socket.local_addr()?.ip() {
+                    std::net::IpAddr::V4(ip) => ip,
+                    _ => anyhow::bail!("No IPv4 route; enter your private LAN IPv4 address"),
+                }
+            } else { typed.trim().parse::<Ipv4Addr>()? }
+        } else { Ipv4Addr::LOCALHOST };
+        anyhow::ensure!(!lan || ip.is_private(), "LAN mode requires a private IPv4 address (enter your Wi-Fi/Ethernet IPv4)");
+        Ok(Self { ip, port, lan })
+    }
+}
+
+#[derive(Clone)]
+pub struct Pairing {
+    pub url: String,
+    pub address: String,
+    pub lan: bool,
+    pub size: i32,
+    pub modules: Arc<Vec<bool>>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PlayerState {
+    pub snapshot: Snapshot,
+    pub position_ms: u64,
+    pub speed: f32,
+    pub liked: bool,
+    pub shuffle: bool,
+    pub repeat: &'static str,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
+enum Incoming {
+    Toggle,
+    Next,
+    Previous,
+    Volume { value: f32 },
+    Seek { id: String, position_ms: u64 },
+    Like { id: String },
+    Shuffle,
+    Repeat,
+    Search { query: String },
+    Select { ticket: u64, id: String, enqueue: bool },
+}
+
+#[derive(Debug)]
+pub enum Command {
+    Toggle,
+    Next,
+    Previous,
+    Volume(f32),
+    Seek { id: String, position_ms: u64 },
+    Like { id: String },
+    Shuffle,
+    Repeat,
+    Search { query: String },
+    Select { ticket: u64, id: String, enqueue: bool },
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+fn command(body: &[u8]) -> Option<Command> {
+    let incoming: Incoming = serde_json::from_slice(body).ok()?;
+    Some(match incoming {
+        Incoming::Toggle => Command::Toggle,
+        Incoming::Next => Command::Next,
+        Incoming::Previous => Command::Previous,
+        Incoming::Volume { value } if value.is_finite() && (0.0..=1.0).contains(&value) => Command::Volume(value),
+        Incoming::Seek { id, position_ms } if valid_id(&id) => Command::Seek { id, position_ms },
+        Incoming::Like { id } if valid_id(&id) => Command::Like { id },
+        Incoming::Shuffle => Command::Shuffle,
+        Incoming::Repeat => Command::Repeat,
+        Incoming::Search { query } if !query.trim().is_empty() && query.len() <= 256 && !query.chars().any(char::is_control) => Command::Search { query: query.trim().to_owned() },
+        Incoming::Select { ticket, id, enqueue } if ticket > 0 && valid_id(&id) => Command::Select { ticket, id, enqueue },
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
+struct SearchState {
+    ticket: u64,
+    query: String,
+    busy: bool,
+    error: Option<String>,
+    tracks: Vec<Track>,
+    last: Option<Instant>,
+}
+
+#[derive(Serialize)]
+struct SearchView<'a> {
+    ticket: u64,
+    query: &'a str,
+    busy: bool,
+    error: Option<&'a str>,
+    tracks: Vec<TrackInfo>,
+}
+
+struct State {
+    player: Option<PlayerState>,
+    search: SearchState,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    tx: Sender<(Instant, Command)>,
+    stop: Arc<AtomicBool>,
+    owner_stop: Arc<AtomicBool>,
+}
+
+impl Shared {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.owner_stop.load(Ordering::Relaxed)
+    }
+
+    fn json(&self) -> Option<String> {
+        let state = self.state.lock().ok()?;
+        let search = &state.search;
+        let view = SearchView {
+            ticket: search.ticket, query: &search.query, busy: search.busy, error: search.error.as_deref(),
+            tracks: search.tracks.iter().map(TrackInfo::from_track).collect(),
+        };
+        let json = serde_json::to_string(&serde_json::json!({"player": &state.player, "search": view})).ok()?;
+        (json.len() <= MAX_RESPONSE).then_some(json)
+    }
+}
+
+#[derive(Clone)]
+pub struct Handle {
+    pairing: Pairing,
+    shared: Arc<Shared>,
+    rx: Receiver<(Instant, Command)>,
+}
+
+impl Handle {
+    pub fn pairing(&self) -> &Pairing { &self.pairing }
+
+    pub fn drain(&self) -> Vec<Command> {
+        if self.shared.stopped() { return vec![]; }
+        self.rx.try_iter().take(8).filter_map(|(at, command)| (at.elapsed() <= COMMAND_TTL).then_some(command)).collect()
+    }
+
+    pub fn publish(&self, player: PlayerState) {
+        if let Ok(mut state) = self.shared.state.try_lock() { state.player = Some(player); }
+    }
+
+    pub fn begin_search(&self, query: &str) -> Option<u64> {
+        if self.shared.stopped() { return None; }
+        let mut state = self.shared.state.try_lock().ok()?;
+        let search = &mut state.search;
+        if search.busy || search.last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) { return None; }
+        search.ticket = search.ticket.wrapping_add(1).max(1);
+        search.query = query.to_owned();
+        search.busy = true;
+        search.error = None;
+        search.tracks.clear();
+        search.last = Some(Instant::now());
+        Some(search.ticket)
+    }
+
+    pub fn finish_search(&self, ticket: u64, result: Result<Vec<Track>, String>) {
+        if self.shared.stopped() { return; }
+        if let Ok(mut state) = self.shared.state.lock() {
+            let search = &mut state.search;
+            if search.ticket != ticket { return; }
+            search.busy = false;
+            match result {
+                Ok(tracks) => search.tracks = tracks.into_iter().filter(|t| valid_id(&t.id)).take(20).collect(),
+                Err(error) => search.error = Some(error),
+            }
+        }
+    }
+
+    pub fn result_track(&self, ticket: u64, id: &str) -> Option<Track> {
+        if self.shared.stopped() { return None; }
+        let state = self.shared.state.try_lock().ok()?;
+        let search = &state.search;
+        if search.busy || search.ticket != ticket { return None; }
+        search.tracks.iter().find(|t| t.id == id).cloned()
+    }
+}
+
+pub(super) struct Bridge {
+    stop: Arc<AtomicBool>,
+    _thread: JoinHandle<()>,
+}
+
+impl Bridge {
+    pub(super) fn start(config: Config, owner_stop: Arc<AtomicBool>) -> anyhow::Result<(Self, Handle)> {
+        let listener = TcpListener::bind((config.ip, config.port))
+            .map_err(|e| anyhow::anyhow!("Remote Control: cannot bind {}:{}: {e}", config.ip, config.port))?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?.to_string();
+        let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        let url = format!("http://{address}/#{token}");
+        let qr = qrcodegen::QrCode::encode_text(&url, qrcodegen::QrCodeEcc::Medium)
+            .map_err(|_| anyhow::anyhow!("Remote Control: could not encode pairing QR"))?;
+        let size = qr.size();
+        let mut modules = Vec::with_capacity((size * size) as usize);
+        for y in 0..size { for x in 0..size { modules.push(qr.get_module(x, y)); } }
+        let pairing = Pairing { url, address: address.clone(), lan: config.lan, size, modules: Arc::new(modules) };
+        let (tx, rx) = bounded(MAX_COMMANDS);
+        let stop = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Shared { state: Mutex::new(State { player: None, search: SearchState::default() }), tx, stop: stop.clone(), owner_stop });
+        let server = shared.clone();
+        let thread = thread::Builder::new().name("web-remote-http".into()).spawn(move || {
+            thread::scope(|scope| {
+                let (work_tx, work_rx) = bounded::<TcpStream>(12);
+                for _ in 0..3 {
+                    let work_rx = work_rx.clone();
+                    let (host, token, server) = (&address, &token, &server);
+                    scope.spawn(move || {
+                        while !server.stopped() {
+                            match work_rx.recv_timeout(Duration::from_millis(100)) {
+                                Ok(mut stream) => { let _ = serve(&mut stream, host, token, server); }
+                                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                            }
+                        }
+                    });
+                }
+                drop(work_rx);
+                while !server.stopped() {
+                    match listener.accept() {
+                        Ok((stream, peer)) => {
+                            if matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback()) {
+                                let _ = work_tx.try_send(stream);
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(15)),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+                drop(work_tx);
+            });
+        })?;
+        Ok((Self { stop, _thread: thread }, Handle { pairing, shared, rx }))
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) { self.stop.store(true, Ordering::Relaxed); }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route { Page, State, Command }
+
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    route: Route,
+    length: usize,
+}
+
+fn secret_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() { return false; }
+    a.bytes().zip(b.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+fn parse_header(header: &str, host: &str, token: &str) -> Option<Request> {
+    let mut lines = header.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let (method, path, version) = (first.next()?, first.next()?, first.next()?);
+    if first.next().is_some() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") { return None; }
+    let route = match (method, path) {
+        ("GET", "/") => Route::Page,
+        ("GET", "/api/state") => Route::State,
+        ("POST", "/api/command") => Route::Command,
+        _ => return None,
+    };
+    let (mut seen_host, mut origin, mut auth, mut length, mut content_type) = (false, false, false, None, false);
+    let expected_origin = format!("http://{host}");
+    for line in lines {
+        let (name, value) = line.split_once(':')?;
+        if name.is_empty() || name.bytes().any(|c| !c.is_ascii_alphanumeric() && c != b'-') { return None; }
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("host") {
+            if seen_host || value != host { return None; }
+            seen_host = true;
+        } else if name.eq_ignore_ascii_case("origin") {
+            if origin || value != expected_origin { return None; }
+            origin = true;
+        } else if name.eq_ignore_ascii_case("authorization") {
+            if auth || !value.strip_prefix("Bearer ").is_some_and(|v| secret_eq(v, token)) { return None; }
+            auth = true;
+        } else if name.eq_ignore_ascii_case("content-length") {
+            if length.is_some() || !value.bytes().all(|c| c.is_ascii_digit()) { return None; }
+            length = Some(value.parse::<usize>().ok()?);
+        } else if name.eq_ignore_ascii_case("content-type") {
+            if content_type || value != "application/json" { return None; }
+            content_type = true;
+        } else if name.eq_ignore_ascii_case("transfer-encoding") || name.eq_ignore_ascii_case("expect") {
+            return None;
+        } else if name.eq_ignore_ascii_case("sec-fetch-site") && value == "cross-site" {
+            return None;
+        }
+    }
+    if !seen_host { return None; }
+    let length = length.unwrap_or(0);
+    if route == Route::Command {
+        if !auth || !origin || !content_type || length == 0 || length > MAX_BODY { return None; }
+    } else if length != 0 || (route == Route::State && !auth) { return None; }
+    Some(Request { route, length })
+}
+
+fn serve(stream: &mut TcpStream, host: &str, token: &str, shared: &Shared) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    let start = Instant::now();
+    let mut data = Vec::with_capacity(1024);
+    let mut buf = [0u8; 1024];
+    let end = loop {
+        if shared.stopped() || start.elapsed() > Duration::from_secs(2) || data.len() > MAX_HEADER { return Ok(()); }
+        let n = stream.read(&mut buf)?;
+        if n == 0 { return Ok(()); }
+        data.extend_from_slice(&buf[..n]);
+        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") { break end; }
+    };
+    if end > MAX_HEADER { return Ok(()); }
+    let request = std::str::from_utf8(&data[..end]).ok().and_then(|header| parse_header(header, host, token));
+    let Some(request) = request else { return respond(stream, "403 Forbidden", "application/json", r#"{"error":"unauthorized or invalid request"}"#); };
+    let body = end + 4;
+    while data.len() < body + request.length {
+        if shared.stopped() || start.elapsed() > Duration::from_secs(2) { return Ok(()); }
+        let n = stream.read(&mut buf)?;
+        if n == 0 { return Ok(()); }
+        data.extend_from_slice(&buf[..n]);
+    }
+    if shared.stopped() { return Ok(()); }
+    match request.route {
+        Route::Page => respond(stream, "200 OK", "text/html; charset=utf-8", PAGE),
+        Route::State => match shared.json() {
+            Some(json) => respond(stream, "200 OK", "application/json", &json),
+            None => respond(stream, "503 Service Unavailable", "application/json", "{}"),
+        },
+        Route::Command => {
+            let Some(cmd) = command(&data[body..body + request.length]) else { return respond(stream, "400 Bad Request", "application/json", r#"{"error":"invalid command"}"#); };
+            if shared.tx.try_send((Instant::now(), cmd)).is_err() {
+                return respond(stream, "429 Too Many Requests", "application/json", r#"{"error":"busy"}"#);
+            }
+            respond(stream, "202 Accepted", "application/json", r#"{"accepted":true}"#)
+        }
+    }
+}
+
+fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) -> std::io::Result<()> {
+    write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n", body.len())?;
+    stream.write_all(body.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const HOST: &str = "192.168.1.20:26550";
+    const TOKEN: &str = "private-test-token";
+
+    fn header(method: &str, path: &str, extra: &str) -> String {
+        format!("{method} {path} HTTP/1.1\r\nHost: {HOST}{extra}")
+    }
+
+    #[test]
+    fn only_same_origin_authenticated_commands_are_accepted() {
+        assert_eq!(parse_header(&header("GET", "/", ""), HOST, TOKEN).unwrap().route, Route::Page);
+        assert!(parse_header(&header("GET", "/api/state", ""), HOST, TOKEN).is_none());
+        let auth = format!("\r\nAuthorization: Bearer {TOKEN}");
+        assert_eq!(parse_header(&header("GET", "/api/state", &auth), HOST, TOKEN).unwrap().route, Route::State);
+        let post = format!("{auth}\r\nOrigin: http://{HOST}\r\nContent-Type: application/json\r\nContent-Length: 16");
+        assert_eq!(parse_header(&header("POST", "/api/command", &post), HOST, TOKEN).unwrap().route, Route::Command);
+        assert!(parse_header(&header("POST", "/api/command", &post.replace(&format!("http://{HOST}"), "https://other.example")), HOST, TOKEN).is_none());
+        assert!(parse_header(&header("GET", "/api/state", &auth.replace(TOKEN, "wrong")), HOST, TOKEN).is_none());
+        assert!(parse_header(&header("POST", "/api/command", &auth), HOST, TOKEN).is_none());
+        assert!(parse_header(&header("GET", "/api/state", &format!("{auth}\r\nTransfer-Encoding: chunked")), HOST, TOKEN).is_none());
+        assert!(parse_header(&header("GET", "/../secret", &auth), HOST, TOKEN).is_none());
+    }
+
+    #[test]
+    fn command_input_is_bounded_and_allowlisted() {
+        assert!(matches!(command(br#"{"cmd":"toggle"}"#), Some(Command::Toggle)));
+        assert!(matches!(command(br#"{"cmd":"search","query":"song"}"#), Some(Command::Search { .. })));
+        assert!(command(br#"{"cmd":"volume","value":2}"#).is_none());
+        assert!(command(br#"{"cmd":"seek","id":"../bad","position_ms":100}"#).is_none());
+        assert!(command(br#"{"cmd":"shell","value":"test"}"#).is_none());
+        assert!(command(br#"{"cmd":"toggle","extra":true}"#).is_none());
+    }
+}

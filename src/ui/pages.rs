@@ -3568,6 +3568,15 @@ fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        divider(ui);
+        setting_row(ui, tr!("settings-lua-web-remote"), Some(tr!("settings-lua-web-remote-desc")), |ui| {
+            let installed = app.plugins.name("remote-control").is_some();
+            ui.add_enabled_ui(!running && !installed, |ui| {
+                if pill(ui, if installed { tr!("settings-lua-installed") } else { tr!("settings-lua-install") }, None, false).clicked() {
+                    if let Err(e) = app.plugins.install_web_remote() { app.toast(e.to_string()); }
+                }
+            });
+        });
         if !filtering() {
             if rows.is_empty() {
                 ui.label(tr!("settings-lua-empty"));
@@ -3607,6 +3616,9 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
             let permission = if row.control { tr!("settings-lua-control") } else { tr!("settings-lua-readonly") };
             let mut desc = format!("{} · {} · {}\n{}", row.version, phase, permission, row.description);
             if !row.permissions.is_empty() { desc.push_str(&format!("\n{}: {}", tr!("settings-lua-permissions"), row.permissions.join(", "))); }
+            if row.permissions.iter().any(|p| p == "web_remote") {
+                desc.push_str(&format!("\n{}", tr!("settings-lua-web-remote-permission")));
+            }
             if row.permissions.iter().any(|p| p == "obs_overlay") {
                 desc.push_str(&format!("\n{}", tr!("settings-lua-obs-permission")));
             }
@@ -3696,6 +3708,10 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
                 });
             }
             if !filtering() {
+                if let Some(pairing) = &row.web_pairing {
+                    divider(ui);
+                    web_remote_pairing(ui, pairing);
+                }
                 if row.phase == Phase::Running {
                     for (name, value) in &row.copies {
                         if ui.button(format!("{}: {}", tr!("settings-lua-copy"), name)).clicked() {
@@ -3713,6 +3729,43 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
     });
 }
 
+
+/// A local QR code rendered as native egui rectangles. The access token is in
+/// the URL fragment, and is never sent to a third-party QR service.
+fn web_remote_pairing(ui: &mut Ui, pairing: &crate::plugins::WebPairing) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(12.0);
+        ui.label(RichText::new(tr!("settings-lua-web-remote-pair")).font(theme::semibold(16.0)));
+        ui.label(if pairing.lan { tr!("settings-lua-web-remote-scan") } else { tr!("settings-lua-web-remote-local") });
+        if pairing.lan {
+            let n = pairing.size;
+            let module = (ui.available_width().min(248.0) / (n + 8) as f32).floor().max(1.0);
+            let width = module * (n + 8) as f32;
+            let (rect, _) = ui.allocate_exact_size(vec2(width, width), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(rect, 0.0, Color32::WHITE);
+            for y in 0..n {
+                for x in 0..n {
+                    if pairing.modules[(y * n + x) as usize] {
+                        let at = rect.min + vec2((x + 4) as f32 * module, (y + 4) as f32 * module);
+                        painter.rect_filled(Rect::from_min_size(at, vec2(module, module)), 0.0, Color32::BLACK);
+                    }
+                }
+            }
+        }
+        ui.label(&pairing.address);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr!("settings-lua-web-remote-open")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(pairing.url.clone()));
+            }
+            if ui.button(tr!("settings-lua-web-remote-copy")).clicked() {
+                ui.ctx().copy_text(pairing.url.clone());
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(tr!("settings-lua-web-remote-private"));
+    });
+}
 
 /// Settings › Advanced: how the window's drawn, which takes a restart.
 fn settings_advanced(app: &mut App, ui: &mut Ui) {

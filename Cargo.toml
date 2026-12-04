@@ -10,6 +10,7 @@ description = "Native YouTube Music client"
 # Embedded Lua; no interpreter or additional runtime process is required.
 mlua = { version = "=0.11.6", default-features = false, features = ["lua54", "vendored"] }
 anyhow = "1.0.104"
+qrcodegen = "=1.8.0"
 base64 = "0.22.1"
 bytes = "1.12.1"
 crossbeam-channel = "0.5.17"

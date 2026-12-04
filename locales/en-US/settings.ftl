@@ -634,3 +634,13 @@ settings-lua-obs-permission = Serves metadata and the current lyric line on a re
 
 settings-lua-obs-lyric-offset = OBS lyrics offset (ms)
 settings-lua-obs-lyric-offset-desc = Positive values advance the lyrics; negative values delay them. Applies live, without changing the player. Double-click to reset to 0.
+
+settings-lua-web-remote = Remote Control
+settings-lua-web-remote-desc = Control playback and search songs in a browser. Stop active plugins before installing.
+settings-lua-web-remote-permission = Allows playback control using a temporary token. LAN access is opt-in; use only on a trusted private network.
+settings-lua-web-remote-pair = Pair device
+settings-lua-web-remote-scan = Scan this QR with a phone connected to the same network.
+settings-lua-web-remote-local = Local mode. To use your phone, stop the plugin and select LAN in its access setting.
+settings-lua-web-remote-open = Open remote control
+settings-lua-web-remote-copy = Copy private link
+settings-lua-web-remote-private = The QR and link grant playback control. Never show them on stream. Disabling the plugin revokes this session.

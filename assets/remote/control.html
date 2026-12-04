@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>ytm-rs Remote</title>
+<style>
+:root{color-scheme:dark;--bg:#101115;--card:#1b1d24;--muted:#a5a8b2;--accent:#ff645b;--text:#f7f7fa}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font:16px system-ui,sans-serif;color:var(--text);padding:20px 16px max(24px,env(safe-area-inset-bottom))}main{max-width:500px;margin:auto}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}h1{font-size:21px;margin:0}#connection{font-size:12px;color:var(--muted)}.panel{background:var(--card);border-radius:22px;padding:18px;margin-bottom:14px}.cover{aspect-ratio:1;max-width:280px;width:100%;margin:0 auto 18px;background:#292c35;border-radius:16px;display:grid;place-items:center;overflow:hidden}.cover img{width:100%;height:100%;object-fit:cover}.cover img[hidden]{display:none}#title{font-size:24px;font-weight:730;overflow-wrap:anywhere}#artist,#album{color:var(--muted);margin-top:5px;font-size:15px}.times,.sub{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px}.controls{display:flex;justify-content:center;align-items:center;gap:12px;margin:16px 0}button{background:#30333c;color:var(--text);border:0;border-radius:14px;min-height:46px;padding:11px 14px;font:600 14px system-ui;cursor:pointer;touch-action:manipulation}button.primary{background:var(--text);color:#17181c;min-width:84px;min-height:62px;font-size:22px;border-radius:30px}button.active{color:var(--accent);background:#3a272b}button:disabled,input:disabled{opacity:.45;cursor:default}input[type=range]{width:100%;accent-color:var(--accent);height:30px}form{display:flex;gap:8px}input[type=search]{min-width:0;width:100%;background:#292c35;color:var(--text);border:1px solid #3a3d47;border-radius:12px;font:inherit;padding:12px}#search-note,#notice{font-size:13px;color:var(--muted);margin-top:10px;overflow-wrap:anywhere}.result{display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #34363f}.result .meta{min-width:0;flex:1}.result .meta div{overflow-wrap:anywhere}.result .meta small{color:var(--muted)}.result button{min-width:44px;padding:8px}#locked{color:var(--muted);line-height:1.55}h2{font-size:17px;margin:0 0 12px}.volume{margin-top:14px}.sub button{font-size:12px}.foot{text-align:center;color:var(--muted);font-size:12px}
+</style></head><body><main>
+<header><h1>ytm-rs Remote</h1><span id="connection">Connecting…</span></header>
+<div id="locked" class="panel" hidden></div>
+<div id="interface" hidden>
+<section class="panel">
+<div class="cover"><img id="cover" alt="" referrerpolicy="no-referrer" hidden><span id="placeholder">♫</span></div>
+<div id="title">—</div><div id="artist"></div><div id="album"></div>
+<input id="seek" type="range" min="0" max="1" step="100" value="0" aria-label="Playback position"><div class="times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+<div class="controls"><button id="previous" aria-label="Previous">|◀</button><button id="toggle" class="primary" aria-label="Play or pause">▶</button><button id="next" aria-label="Next">▶|</button></div>
+<div class="sub"><button id="shuffle">Shuffle</button><button id="like">♡</button><button id="repeat">Repeat</button></div>
+<div class="volume"><label for="volume" class="sub"><span id="volume-label">Volume</span><span id="volume-value">100%</span></label><input id="volume" type="range" min="0" max="100" step="1" value="100"></div>
+</section>
+<section class="panel"><h2 id="search-title">Search songs</h2><form id="search-form"><input id="query" type="search" maxlength="120" autocomplete="off" placeholder="Song or artist"><button id="search" type="submit">Search</button></form><div id="search-note"></div><div id="results"></div></section>
+<div id="notice" role="status"></div><p id="foot" class="foot">Private remote · Keep this link private</p>
+</div>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+const es=(navigator.language||"").toLowerCase().startsWith("es");
+const t=(en,sp)=>es?sp:en;
+document.documentElement.lang=es?"es":"en";
+const words={connect:t("Connecting…","Conectando…"),online:t("Connected","Conectado"),offline:t("Disconnected","Desconectado"),locked:t("Open the private pairing link or scan the QR in the player settings. This session may have expired.","Abre el enlace privado o escanea el QR en la configuración del reproductor. Puede haber caducado la sesión."),empty:t("Nothing playing","Nada reproduciéndose"),search:t("Search","Buscar"),searching:t("Searching…","Buscando…"),noResults:t("No songs found","No se encontraron canciones"),failed:t("Command not accepted","Acción no aceptada")};
+$("search-title").textContent=t("Search songs","Buscar canciones");$("search").textContent=words.search;$("query").placeholder=t("Song or artist","Canción o artista");$("volume-label").textContent=t("Volume","Volumen");$("shuffle").textContent=t("Shuffle","Aleatorio");$("foot").textContent=t("Private remote · Keep this link private","Control privado · No compartas el enlace");$("connection").textContent=words.connect;
+let token=location.hash.slice(1);
+try{
+  if(/^[0-9a-f]{64}$/.test(token)){sessionStorage.setItem("ytm.remote.token",token);history.replaceState(null,"",location.pathname)}
+  else token=sessionStorage.getItem("ytm.remote.token")||"";
+}catch(_){}
+let player=null,received=0,lastGood=0,authorized=false,seekDrag=false,volumeDrag=false,resultKey="",art="";
+let pendingVolume=null,volumeTimer=null,searchPendingUntil=0;
+function label(id,v){const el=$(id);v=String(v??"");if(el.textContent!==v)el.textContent=v}
+function online(on){authorized=on;$("connection").textContent=on?words.online:words.offline;for(const id of ["toggle","previous","next","seek","volume","shuffle","repeat","like","search","query"])$(id).disabled=!on;for(const b of $("results").querySelectorAll("button"))b.disabled=!on}
+function lock(){online(false);$("locked").hidden=false;$("locked").textContent=words.locked;$("interface").hidden=true}
+function clock(ms){const n=Math.max(0,Math.floor(ms/1000));return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")}
+function current(){return player?.snapshot?.track}
+function position(){if(!player)return 0;const s=player.snapshot;return Math.max(0,Math.min(s.duration_ms||Infinity,player.position_ms+(s.state==="playing"?Math.min(1000,performance.now()-received)*(player.speed||1):0)))}
+function renderProgress(){if(!player)return;const s=player.snapshot,d=s.duration_ms||0,p=position();if(!seekDrag){$("seek").max=Math.max(1,d);$("seek").value=Math.min(p,d||0);label("elapsed",clock(p))}label("duration",clock(d));}
+function apply(data){
+  $("locked").hidden=true;$("interface").hidden=false;online(true);lastGood=performance.now();
+  player=data.player;received=lastGood;
+  if(player){
+    const s=player.snapshot,tr=s.track;label("title",tr?.title||words.empty);label("artist",tr?.artist||"");label("album",tr?.album||"");
+    const cover=typeof tr?.cover_url==="string"&&tr.cover_url.startsWith("https://")?tr.cover_url:"";
+    if(cover!==art){art=cover;if(cover){$("cover").src=cover;$("cover").hidden=false;$("placeholder").hidden=true}else{$("cover").removeAttribute("src");$("cover").hidden=true;$("placeholder").hidden=false}}
+    label("toggle",s.state==="playing"?"Ⅱ":"▶");label("like",player.liked?"♥":"♡");$("like").classList.toggle("active",!!player.liked);$("shuffle").classList.toggle("active",!!player.shuffle);
+    label("repeat",player.repeat==="one"?t("Repeat 1","Repetir 1"):player.repeat==="all"?t("Repeat all","Repetir todo"):t("Repeat off","No repetir"));
+    $("repeat").classList.toggle("active",player.repeat!=="off");
+    if(!volumeDrag&&pendingVolume===null){$("volume").value=Math.round((s.volume||0)*100);label("volume-value",$("volume").value+"%")}
+    $("seek").disabled=!s.track||!s.duration_ms;$("like").disabled=!s.track;renderProgress();
+  }
+  const search=data.search;
+  if(search){
+    if(search.busy)searchPendingUntil=0;
+    const key=JSON.stringify(search);
+    if(key!==resultKey){
+      resultKey=key;$("results").replaceChildren();
+      label("search-note",search.busy?words.searching:search.error?t("Search failed","Error al buscar"):search.query&&!search.tracks.length?words.noResults:"");
+      for(const tr of search.tracks||[]){
+        const row=document.createElement("div");row.className="result";
+        const meta=document.createElement("div");meta.className="meta";
+        const name=document.createElement("div");name.textContent=tr.title;
+        const artist=document.createElement("small");artist.textContent=tr.artist;meta.append(name,artist);
+        const play=document.createElement("button");play.textContent="▶";play.title=t("Play now","Reproducir ahora");
+        play.onclick=()=>send({cmd:"select",ticket:search.ticket,id:tr.id,enqueue:false});
+        const add=document.createElement("button");add.textContent="＋";add.title=t("Add to queue","Añadir a cola");
+        add.onclick=()=>send({cmd:"select",ticket:search.ticket,id:tr.id,enqueue:true});
+        row.append(meta,play,add);$("results").append(row);
+      }
+    }
+    $("search").disabled=search.busy||performance.now()<searchPendingUntil;
+  }
+}
+async function api(path,options={}){
+  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),2000);
+  try{return await fetch(path,{...options,cache:"no-store",credentials:"omit",signal:abort.signal,headers:{...(options.headers||{}),Authorization:"Bearer "+token}})}
+  finally{clearTimeout(timer)}
+}
+async function poll(){
+  if(!/^[0-9a-f]{64}$/.test(token)){lock();return}
+  try{const response=await api("/api/state");if(response.status===403){lock();return}if(!response.ok)throw Error();apply(await response.json())}
+  catch(_){if(!lastGood||performance.now()-lastGood>3500)online(false)}
+  setTimeout(poll,500);
+}
+async function send(command){
+  if(!authorized)return false;
+  try{
+    const response=await api("/api/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(command)});
+    if(response.status===403){lock();return false}
+    if(!response.ok)throw Error();
+    label("notice","");return true;
+  }catch(_){label("notice",words.failed);return false}
+}
+for(const id of ["toggle","previous","next","shuffle","repeat"])$(id).onclick=()=>send({cmd:id});
+$("like").onclick=()=>{const tr=current();if(tr)send({cmd:"like",id:tr.id})};
+$("seek").addEventListener("input",()=>{seekDrag=true;label("elapsed",clock(Number($("seek").value)))});
+$("seek").addEventListener("change",()=>{const tr=current();const p=Number($("seek").value);seekDrag=false;if(tr)send({cmd:"seek",id:tr.id,position_ms:Math.round(p)})});
+$("seek").addEventListener("pointercancel",()=>{seekDrag=false});
+$("volume").addEventListener("input",()=>{volumeDrag=true;pendingVolume=Number($("volume").value)/100;label("volume-value",$("volume").value+"%");clearTimeout(volumeTimer);volumeTimer=setTimeout(flushVolume,120)});
+$("volume").addEventListener("change",()=>{volumeDrag=false;flushVolume()});
+$("volume").addEventListener("pointercancel",()=>{volumeDrag=false;flushVolume()});
+function flushVolume(){clearTimeout(volumeTimer);if(pendingVolume!==null){const value=pendingVolume;pendingVolume=null;send({cmd:"volume",value})}}
+$("search-form").onsubmit=async e=>{e.preventDefault();const query=$("query").value.trim();if(!query||$("search").disabled)return;searchPendingUntil=performance.now()+2000;$("search").disabled=true;label("search-note",words.searching);if(!await send({cmd:"search",query})){searchPendingUntil=0;$("search").disabled=false}};
+$("cover").onerror=()=>{$("cover").hidden=true;$("placeholder").hidden=false};
+setInterval(()=>{if(authorized&&!seekDrag)renderProgress()},150);
+online(false);poll();
+</script></body></html>

@@ -525,3 +525,13 @@ settings-lua-obs-permission = Sirve metadatos y la línea de letra actual en una
 
 settings-lua-obs-lyric-offset = Sincronización de letras de OBS (ms)
 settings-lua-obs-lyric-offset-desc = Los valores positivos adelantan las letras y los negativos las retrasan. Se aplica en tiempo real, sin cambiar el reproductor. Doble clic para restablecer a 0.
+
+settings-lua-web-remote = Remote Control
+settings-lua-web-remote-desc = Controla la reproducción y busca canciones desde un navegador. Detén los plugins activos antes de instalar.
+settings-lua-web-remote-permission = Permite controlar el reproductor mediante un token temporal. La red local requiere activación explícita; úsala solo en una red privada de confianza.
+settings-lua-web-remote-pair = Vincular dispositivo
+settings-lua-web-remote-scan = Escanea el QR desde un celular conectado a la misma red.
+settings-lua-web-remote-local = Modo local. Para usar el celular, desactiva el plugin y selecciona LAN en el ajuste de acceso.
+settings-lua-web-remote-open = Abrir control remoto
+settings-lua-web-remote-copy = Copiar enlace privado
+settings-lua-web-remote-private = El QR y el enlace permiten controlar el reproductor. No los muestres en el stream. Al desactivar el plugin se invalida la sesión.

@@ -1,0 +1,41 @@
+{
+  "id": "remote-control",
+  "name": "Remote Control",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Authenticated local or private-LAN browser remote. Native QR pairing, playback controls and song search.",
+  "permissions": [
+    "web_remote"
+  ],
+  "settings": [
+    {
+      "key": "access",
+      "label": "Access / Acceso",
+      "kind": "choice",
+      "default": "local",
+      "choices": [
+        "local",
+        "lan"
+      ]
+    },
+    {
+      "key": "ipv4",
+      "label": "LAN IPv4 (blank = automatic / vacío = automático)",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "port",
+      "label": "HTTP port / Puerto HTTP",
+      "kind": "choice",
+      "default": "26550",
+      "choices": [
+        "26550",
+        "26551",
+        "26552",
+        "26553",
+        "26554"
+      ]
+    }
+  ]
+}
