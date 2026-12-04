@@ -1,6 +1,7 @@
 //! Opt-in browser remote. The token is carried in a URL fragment for pairing
 //! and an Authorization header for API calls. No CORS, arbitrary paths, account
 //! credentials, queue browsing, or automatic firewall changes.
+mod library;
 use super::{Manifest, Snapshot, TrackInfo, host::PluginPrefs};
 use crate::model::Track;
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -79,6 +80,13 @@ enum Incoming {
     Repeat,
     Search { query: String },
     Select { ticket: u64, id: String, enqueue: bool },
+    LibraryRefresh,
+    LibraryCatalogPage { page: usize },
+    LibraryOpen { id: String },
+    LibraryBack,
+    LibraryPage { ticket: u64, forward: bool },
+    LibrarySelect { ticket: u64, index: usize, id: String, enqueue: bool },
+    LibraryAll { ticket: u64, enqueue: bool, shuffle: bool },
 }
 
 #[derive(Debug)]
@@ -93,6 +101,13 @@ pub enum Command {
     Repeat,
     Search { query: String },
     Select { ticket: u64, id: String, enqueue: bool },
+    LibraryRefresh,
+    LibraryCatalogPage { page: usize },
+    LibraryOpen { id: String },
+    LibraryBack,
+    LibraryPage { ticket: u64, forward: bool },
+    LibrarySelect { ticket: u64, index: usize, id: String, enqueue: bool },
+    LibraryAll { ticket: u64, enqueue: bool, shuffle: bool },
 }
 
 fn valid_id(id: &str) -> bool {
@@ -111,6 +126,12 @@ fn command(body: &[u8]) -> Option<Command> {
         "like" => &["cmd", "id"],
         "search" => &["cmd", "query"],
         "select" => &["cmd", "ticket", "id", "enqueue"],
+        "library_refresh" | "library_back" => &["cmd"],
+        "library_catalog_page" => &["cmd", "page"],
+        "library_open" => &["cmd", "id"],
+        "library_page" => &["cmd", "ticket", "forward"],
+        "library_select" => &["cmd", "ticket", "index", "id", "enqueue"],
+        "library_all" => &["cmd", "ticket", "enqueue", "shuffle"],
         _ => return None,
     };
     if object.len() != keys.len() || !keys.iter().all(|key| object.contains_key(*key)) { return None; }
@@ -126,6 +147,13 @@ fn command(body: &[u8]) -> Option<Command> {
         Incoming::Repeat => Command::Repeat,
         Incoming::Search { query } if !query.trim().is_empty() && query.len() <= 256 && !query.chars().any(char::is_control) => Command::Search { query: query.trim().to_owned() },
         Incoming::Select { ticket, id, enqueue } if ticket > 0 && valid_id(&id) => Command::Select { ticket, id, enqueue },
+        Incoming::LibraryRefresh => Command::LibraryRefresh,
+        Incoming::LibraryCatalogPage { page } if page < 10000 => Command::LibraryCatalogPage { page },
+        Incoming::LibraryOpen { id } if valid_id(&id) => Command::LibraryOpen { id },
+        Incoming::LibraryBack => Command::LibraryBack,
+        Incoming::LibraryPage { ticket, forward } if ticket > 0 => Command::LibraryPage { ticket, forward },
+        Incoming::LibrarySelect { ticket, index, id, enqueue } if ticket > 0 && index < 1000 && valid_id(&id) => Command::LibrarySelect { ticket, index, id, enqueue },
+        Incoming::LibraryAll { ticket, enqueue, shuffle } if ticket > 0 => Command::LibraryAll { ticket, enqueue, shuffle },
         _ => return None,
     })
 }
@@ -152,6 +180,8 @@ struct SearchView<'a> {
 struct State {
     player: Option<PlayerState>,
     search: SearchState,
+    library: library::Library,
+    epoch: Option<u64>,
 }
 
 struct Shared {
@@ -174,6 +204,12 @@ impl Shared {
             tracks: search.tracks.iter().map(TrackInfo::from_track).collect(),
         };
         let json = serde_json::to_string(&serde_json::json!({"player": &state.player, "search": view})).ok()?;
+        (json.len() <= MAX_RESPONSE).then_some(json)
+    }
+
+    fn library_json(&self) -> Option<String> {
+        let state = self.state.lock().ok()?;
+        let json = serde_json::to_string(&state.library.view()).ok()?;
         (json.len() <= MAX_RESPONSE).then_some(json)
     }
 }
@@ -199,6 +235,62 @@ impl Handle {
     pub fn publish(&self, player: PlayerState) {
         if self.shared.stopped() { return; }
         if let Ok(mut state) = self.shared.state.try_lock() { state.player = Some(player); }
+    }
+
+    /// Invalidate account-scoped selections, pages and outstanding tickets on account change.
+    pub fn sync_account(&self, epoch: u64, logged_in: bool) {
+        if let Ok(mut state) = self.shared.state.lock() {
+            if state.epoch != Some(epoch) || state.library.available != logged_in {
+                let ticket = state.search.ticket.wrapping_add(1).max(1);
+                state.search = SearchState { ticket, ..Default::default() };
+                state.library.reset(logged_in);
+                state.epoch = Some(epoch);
+            }
+        }
+    }
+
+    pub fn begin_library(&self) -> Option<u64> {
+        if self.shared.stopped() { return None; }
+        self.shared.state.lock().ok()?.library.begin_catalog()
+    }
+
+    pub fn finish_library(&self, ticket: u64, result: Result<Vec<crate::model::Card>, String>) {
+        if self.shared.stopped() { return; }
+        if let Ok(mut state) = self.shared.state.lock() { state.library.finish_catalog(ticket, result); }
+    }
+
+    pub fn catalog_page(&self, page: usize) -> bool {
+        if self.shared.stopped() { return false; }
+        self.shared.state.lock().is_ok_and(|mut state| state.library.catalog_page(page))
+    }
+
+    pub fn library_back(&self) {
+        if let Ok(mut state) = self.shared.state.lock() { state.library.back(); }
+    }
+
+    pub fn begin_playlist(&self, id: &str) -> Option<(u64, String, Option<String>)> {
+        if self.shared.stopped() { return None; }
+        self.shared.state.lock().ok()?.library.open(id)
+    }
+
+    pub fn begin_playlist_page(&self, ticket: u64, forward: bool) -> Option<(u64, String, Option<String>)> {
+        if self.shared.stopped() { return None; }
+        self.shared.state.lock().ok()?.library.page(ticket, forward)
+    }
+
+    pub fn finish_playlist(&self, ticket: u64, result: Result<(Option<String>, Vec<Track>, Option<String>), String>) {
+        if self.shared.stopped() { return; }
+        if let Ok(mut state) = self.shared.state.lock() { state.library.finish_page(ticket, result); }
+    }
+
+    pub fn playlist_track(&self, ticket: u64, index: usize, id: &str) -> Option<(Track, String)> {
+        if self.shared.stopped() { return None; }
+        self.shared.state.lock().ok()?.library.track(ticket, index, id)
+    }
+
+    pub fn playlist_id(&self, ticket: u64) -> Option<String> {
+        if self.shared.stopped() { return None; }
+        self.shared.state.lock().ok()?.library.playlist_id(ticket)
     }
 
     pub fn begin_search(&self, query: &str) -> Option<u64> {
@@ -258,7 +350,7 @@ impl Bridge {
         let pairing = Pairing { url, address: address.clone(), lan: config.lan, size, modules: Arc::new(modules) };
         let (tx, rx) = bounded(MAX_COMMANDS);
         let stop = Arc::new(AtomicBool::new(false));
-        let shared = Arc::new(Shared { state: Mutex::new(State { player: None, search: SearchState::default() }), tx, stop: stop.clone(), owner_stop });
+        let shared = Arc::new(Shared { state: Mutex::new(State { player: None, search: SearchState::default(), library: library::Library::default(), epoch: None }), tx, stop: stop.clone(), owner_stop });
         let server = shared.clone();
         let thread = thread::Builder::new().name("web-remote-http".into()).spawn(move || {
             thread::scope(|scope| {
@@ -302,7 +394,7 @@ impl Drop for Bridge {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Route { Page, State, Command }
+enum Route { Page, State, Library, Command }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Request {
@@ -323,6 +415,7 @@ fn parse_header(header: &str, host: &str, token: &str) -> Option<Request> {
     let route = match (method, path) {
         ("GET", "/") => Route::Page,
         ("GET", "/api/state") => Route::State,
+        ("GET", "/api/library") => Route::Library,
         ("POST", "/api/command") => Route::Command,
         _ => return None,
     };
@@ -357,7 +450,7 @@ fn parse_header(header: &str, host: &str, token: &str) -> Option<Request> {
     let length = length.unwrap_or(0);
     if route == Route::Command {
         if !auth || !origin || !content_type || length == 0 || length > MAX_BODY { return None; }
-    } else if length != 0 || (route == Route::State && !auth) { return None; }
+    } else if length != 0 || (matches!(route, Route::State | Route::Library) && !auth) { return None; }
     Some(Request { route, length })
 }
 
@@ -388,6 +481,10 @@ fn serve(stream: &mut TcpStream, host: &str, token: &str, shared: &Shared) -> st
     match request.route {
         Route::Page => respond(stream, "200 OK", "text/html; charset=utf-8", PAGE),
         Route::State => match shared.json() {
+            Some(json) => respond(stream, "200 OK", "application/json", &json),
+            None => respond(stream, "503 Service Unavailable", "application/json", "{}"),
+        },
+        Route::Library => match shared.library_json() {
             Some(json) => respond(stream, "200 OK", "application/json", &json),
             None => respond(stream, "503 Service Unavailable", "application/json", "{}"),
         },
@@ -425,6 +522,7 @@ mod tests {
     fn only_same_origin_authenticated_commands_are_accepted() {
         assert_eq!(parse_header(&header("GET", "/", ""), HOST, TOKEN).unwrap().route, Route::Page);
         assert!(parse_header(&header("GET", "/api/state", ""), HOST, TOKEN).is_none());
+        assert!(parse_header(&header("GET", "/api/library", ""), HOST, TOKEN).is_none());
         let auth = format!("\r\nAuthorization: Bearer {TOKEN}");
         assert_eq!(parse_header(&header("GET", "/api/state", &auth), HOST, TOKEN).unwrap().route, Route::State);
         let post = format!("{auth}\r\nOrigin: http://{HOST}\r\nContent-Type: application/json\r\nContent-Length: 16");
@@ -487,6 +585,9 @@ mod tests {
     fn command_input_is_bounded_and_allowlisted() {
         assert!(matches!(command(br#"{"cmd":"toggle"}"#), Some(Command::Toggle)));
         assert!(matches!(command(br#"{"cmd":"search","query":"song"}"#), Some(Command::Search { .. })));
+        assert!(matches!(command(br#"{"cmd":"library_open","id":"LM"}"#), Some(Command::LibraryOpen { .. })));
+        assert!(command(br#"{"cmd":"library_open","id":"../bad"}"#).is_none());
+        assert!(command(br#"{"cmd":"library_select","ticket":0,"index":0,"id":"song","enqueue":true}"#).is_none());
         assert!(command(br#"{"cmd":"volume","value":2}"#).is_none());
         assert!(command(br#"{"cmd":"seek","id":"../bad","position_ms":100}"#).is_none());
         assert!(command(br#"{"cmd":"shell","value":"test"}"#).is_none());

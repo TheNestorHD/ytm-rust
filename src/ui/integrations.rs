@@ -217,6 +217,8 @@ impl App {
         }
         let web_remotes = self.plugins.web_remote_handles();
         for remote in &web_remotes {
+            let epoch = self.backend.api().epoch();
+            remote.sync_account(epoch, self.logged_in);
             use crate::plugins::WebCommand;
             for (command, receipt) in remote.drain() {
                 let outcome = match command {
@@ -257,29 +259,100 @@ impl App {
                             let auth = self.logged_in;
                             let hide_explicit = self.hide_explicit;
                             self.backend.spawn(async move {
-                                let result = tokio::time::timeout(Duration::from_secs(15),
-                                    crate::ytm::search_songs_page(&api, &query, auth)).await;
+                                let result = tokio::time::timeout(Duration::from_secs(15), async {
+                                    // Resolve YouTube song links through the native parser and
+                                    // lookup; never fetch a user-supplied arbitrary URL.
+                                    match crate::link::parse(&query) {
+                                        Some(crate::link::Link::Song { id, .. }) => {
+                                            let song = crate::ytm::song(&api, &id, auth).await?;
+                                            Ok::<_, anyhow::Error>(song.into_iter().collect::<Vec<_>>())
+                                        }
+                                        Some(_) => anyhow::bail!("Paste a song or video link"),
+                                        None => {
+                                            let (songs, videos) = tokio::join!(
+                                                crate::ytm::search_songs_page(&api, &query, auth),
+                                                crate::ytm::search_videos_page(&api, &query, auth)
+                                            );
+                                            let mut found = songs.as_ref().map(|p| p.tracks.clone()).unwrap_or_default();
+                                            found.extend(videos.as_ref().map(|p| p.tracks.clone()).unwrap_or_default());
+                                            if songs.is_err() && videos.is_err() { anyhow::bail!("Search failed"); }
+                                            Ok(found)
+                                        }
+                                    }
+                                }).await;
                                 let result = match result {
-                                    Ok(Ok(page)) => Ok(page.tracks.into_iter().filter(|t| !hide_explicit || !t.explicit).take(20).collect()),
-                                    _ => Err("Search failed or timed out".to_owned()),
+                                    Ok(Ok(tracks)) => {
+                                        let mut seen = std::collections::HashSet::new();
+                                        Ok(tracks.into_iter().filter(|t| (!hide_explicit || !t.explicit) && seen.insert(t.id.clone())).take(20).collect())
+                                    }
+                                    _ => Err("Search failed or unsupported link".to_owned()),
                                 };
-                                remote.finish_search(ticket, result);
+                                if api.epoch() == epoch { remote.finish_search(ticket, result); }
                             });
                             "search_started"
                         } else { "busy" }
+                    }
+                    WebCommand::LibraryRefresh => {
+                        if !self.logged_in { "sign_in" }
+                        else if let Some(ticket) = remote.begin_library() {
+                            let remote = remote.clone();
+                            let api = self.backend.api();
+                            self.backend.spawn(async move {
+                                let result = match tokio::time::timeout(Duration::from_secs(20), crate::ytm::saved_playlists(&api)).await {
+                                    Ok(Ok(cards)) => Ok(cards),
+                                    _ => Err("library_failed".to_owned()),
+                                };
+                                if api.epoch() == epoch { remote.finish_library(ticket, result); }
+                            });
+                            "library_started"
+                        } else { "busy" }
+                    }
+                    WebCommand::LibraryCatalogPage { page } => {
+                        if remote.catalog_page(page) { "library_updated" } else { "stale_result" }
+                    }
+                    WebCommand::LibraryBack => { remote.library_back(); "library_updated" }
+                    WebCommand::LibraryOpen { id } => {
+                        if let Some(request) = remote.begin_playlist(&id) {
+                            self.web_remote_playlist(remote.clone(), epoch, request);
+                            "library_started"
+                        } else { "stale_result" }
+                    }
+                    WebCommand::LibraryPage { ticket, forward } => {
+                        if let Some(request) = remote.begin_playlist_page(ticket, forward) {
+                            self.web_remote_playlist(remote.clone(), epoch, request);
+                            "library_started"
+                        } else { "stale_result" }
+                    }
+                    WebCommand::LibrarySelect { ticket, index, id, enqueue } => {
+                        match remote.playlist_track(ticket, index, &id) {
+                            None => "stale_result",
+                            Some((track, _)) if self.hide_explicit && track.explicit => "blocked",
+                            Some((track, _)) if enqueue => self.web_remote_enqueue(track),
+                            Some((track, playlist)) => {
+                                if self.jam.guest() {
+                                    self.play_linked(track);
+                                    "host_requested"
+                                } else {
+                                    self.apply(super::Action::OpenLink(crate::link::Link::Song { id: track.id, list: Some(playlist), start: None }, false));
+                                    "requested"
+                                }
+                            }
+                        }
+                    }
+                    WebCommand::LibraryAll { ticket, enqueue, shuffle } => {
+                        if self.jam.guest() { "host_only" }
+                        else if let Some(id) = remote.playlist_id(ticket) {
+                            let target = crate::model::Target::Playlist(id);
+                            if enqueue { self.apply(super::Action::QueueCollection(target, false)); }
+                            else { self.apply(super::Action::PlayCollection(target, shuffle)); }
+                            "requested"
+                        } else { "stale_result" }
                     }
                     WebCommand::Select { ticket, id, enqueue } => {
                         match remote.result_track(ticket, &id) {
                             None => "stale_result",
                             Some(track) if self.hide_explicit && track.explicit => "blocked",
-                            Some(track) if enqueue => {
-                                let before = self.queue.entries.len();
-                                let guest = self.jam.guest();
-                                self.apply(super::Action::Enqueue(track));
-                                if guest { "host_requested" }
-                                else if self.queue.entries.len() > before { "queued" }
-                                else { "unconfirmed" }
-                            }
+                            Some(track) if enqueue => self.web_remote_enqueue(track),
                             Some(track) => { self.play_linked(track); "requested" }
                         }
                     }
@@ -331,6 +404,37 @@ impl App {
             remote.publish(state);
         }
         self.plugins.publish(snap);
+    }
+
+    fn web_remote_enqueue(&mut self, track: crate::model::Track) -> &'static str {
+        let before = self.queue.entries.len();
+        let guest = self.jam.guest();
+        self.apply(super::Action::Enqueue(track));
+        if guest { "host_requested" }
+        else if self.queue.entries.len() > before { "queued" }
+        else { "unconfirmed" }
+    }
+
+    fn web_remote_playlist(&self, remote: crate::plugins::WebRemoteHandle, epoch: u64, request: (u64, String, Option<String>)) {
+        let (ticket, id, cursor) = request;
+        let api = self.backend.api();
+        let hide_explicit = self.hide_explicit;
+        self.backend.spawn(async move {
+            let result = tokio::time::timeout(Duration::from_secs(20), async {
+                if let Some(cursor) = cursor {
+                    let (tracks, _, next) = crate::ytm::playlist_more(&api, &cursor, true).await?;
+                    Ok::<_, anyhow::Error>((None, tracks, next))
+                } else {
+                    let (collection, next, _) = crate::ytm::playlist_start(&api, &id, true, None).await?;
+                    Ok((Some(collection.title), collection.tracks, next))
+                }
+            }).await;
+            let result = match result {
+                Ok(Ok((title, tracks, next))) => Ok((title, tracks.into_iter().filter(|t| !hide_explicit || !t.explicit).collect(), next)),
+                _ => Err("playlist_failed".to_owned()),
+            };
+            if api.epoch() == epoch { remote.finish_playlist(ticket, result); }
+        });
     }
 
     /// Tell Last.fm and ListenBrainz what's playing, and scrobble it once it has played
