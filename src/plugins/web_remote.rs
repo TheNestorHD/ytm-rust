@@ -100,7 +100,21 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn command(body: &[u8]) -> Option<Command> {
-    let incoming: Incoming = serde_json::from_slice(body).ok()?;
+    // Unit variants of internally tagged enums may ignore unknown fields.
+    // Require the exact command shape before deserializing it.
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let object = value.as_object()?;
+    let keys: &[&str] = match object.get("cmd")?.as_str()? {
+        "toggle" | "next" | "previous" | "shuffle" | "repeat" => &["cmd"],
+        "volume" => &["cmd", "value"],
+        "seek" => &["cmd", "id", "position_ms"],
+        "like" => &["cmd", "id"],
+        "search" => &["cmd", "query"],
+        "select" => &["cmd", "ticket", "id", "enqueue"],
+        _ => return None,
+    };
+    if object.len() != keys.len() || !keys.iter().all(|key| object.contains_key(*key)) { return None; }
+    let incoming: Incoming = serde_json::from_value(value).ok()?;
     Some(match incoming {
         Incoming::Toggle => Command::Toggle,
         Incoming::Next => Command::Next,
@@ -180,6 +194,7 @@ impl Handle {
     }
 
     pub fn publish(&self, player: PlayerState) {
+        if self.shared.stopped() { return; }
         if let Ok(mut state) = self.shared.state.try_lock() { state.player = Some(player); }
     }
 
@@ -271,6 +286,7 @@ impl Bridge {
                         Err(_) => break,
                     }
                 }
+                server.stop.store(true, Ordering::Relaxed);
                 drop(work_tx);
             });
         })?;
@@ -410,6 +426,38 @@ mod tests {
         assert!(parse_header(&header("POST", "/api/command", &auth), HOST, TOKEN).is_none());
         assert!(parse_header(&header("GET", "/api/state", &format!("{auth}\r\nTransfer-Encoding: chunked")), HOST, TOKEN).is_none());
         assert!(parse_header(&header("GET", "/../secret", &auth), HOST, TOKEN).is_none());
+    }
+
+    #[test]
+    fn loopback_listener_and_session_revocation() {
+        let owner = Arc::new(AtomicBool::new(false));
+        let (bridge, handle) = Bridge::start(Config { ip: Ipv4Addr::LOCALHOST, port: 0, lan: false }, owner.clone()).unwrap();
+        let address = handle.pairing().address.clone();
+        let token = handle.pairing().url.split_once('#').unwrap().1;
+        let request = |method: &str, path: &str, token: &str, body: &str| {
+            let mut stream = TcpStream::connect(&address).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let headers = if method == "POST" {
+                format!("Origin: http://{address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len())
+            } else { String::new() };
+            write!(stream, "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n{headers}\r\n{body}").unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        };
+        assert!(request("GET", "/api/state", "wrong", "").starts_with("HTTP/1.1 403"));
+        assert!(request("GET", "/api/state", token, "").starts_with("HTTP/1.1 200"));
+        assert!(request("POST", "/api/command", token, r#"{"cmd":"toggle"}"#).starts_with("HTTP/1.1 202"));
+        assert!(matches!(handle.drain().as_slice(), [Command::Toggle]));
+        let ticket = handle.begin_search("example").unwrap();
+        assert!(handle.begin_search("second").is_none());
+        handle.finish_search(ticket, Ok(vec![Track { id: "song123".into(), title: "Example".into(), ..Default::default() }]));
+        assert!(handle.result_track(ticket + 1, "song123").is_none());
+        assert!(handle.result_track(ticket, "song123").is_some());
+        owner.store(true, Ordering::Relaxed);
+        assert!(handle.drain().is_empty());
+        assert!(handle.result_track(ticket, "song123").is_none());
+        drop(bridge);
     }
 
     #[test]

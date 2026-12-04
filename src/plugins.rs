@@ -5,7 +5,7 @@
 mod host;
 mod overlay;
 mod web_remote;
-pub use web_remote::{Command as WebCommand, Pairing as WebPairing, PlayerState as WebPlayerState};
+pub use web_remote::{Command as WebCommand, Handle as WebRemoteHandle, Pairing as WebPairing, PlayerState as WebPlayerState};
 pub use host::{Setting, SettingKind};
 pub use overlay::{LYRIC_ADVANCE_MIN_MS, LYRIC_ADVANCE_MAX_MS, LYRIC_ADVANCE_STEP_MS};
 
@@ -399,7 +399,7 @@ impl Manager {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(Worker::alive))
     }
 
-    pub fn web_remote_handles(&self) -> Vec<web_remote::Handle> {
+    pub fn web_remote_handles(&self) -> Vec<WebRemoteHandle> {
         self.entries.iter().filter_map(|e| e.worker.as_ref())
             .filter(|w| w.accepting()).filter_map(|w| w.web_remote.clone()).collect()
     }

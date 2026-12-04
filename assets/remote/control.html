@@ -32,7 +32,7 @@ try{
   else token=sessionStorage.getItem("ytm.remote.token")||"";
 }catch(_){}
 let player=null,received=0,lastGood=0,authorized=false,seekDrag=false,volumeDrag=false,resultKey="",art="";
-let pendingVolume=null,volumeTimer=null,searchPendingUntil=0;
+let pendingVolume=null,volumeTimer=null,searchPendingUntil=0,searchPendingQuery="";
 function label(id,v){const el=$(id);v=String(v??"");if(el.textContent!==v)el.textContent=v}
 function online(on){authorized=on;$("connection").textContent=on?words.online:words.offline;for(const id of ["toggle","previous","next","seek","volume","shuffle","repeat","like","search","query"])$(id).disabled=!on;for(const b of $("results").querySelectorAll("button"))b.disabled=!on}
 function lock(){online(false);$("locked").hidden=false;$("locked").textContent=words.locked;$("interface").hidden=true}
@@ -55,7 +55,8 @@ function apply(data){
   }
   const search=data.search;
   if(search){
-    if(search.busy)searchPendingUntil=0;
+    if(search.query===searchPendingQuery){searchPendingUntil=0;searchPendingQuery=""}
+    if(searchPendingUntil&&performance.now()>=searchPendingUntil){searchPendingUntil=0;searchPendingQuery="";label("search-note",t("Search busy; try again","Búsqueda ocupada; intenta de nuevo"))}
     const key=JSON.stringify(search);
     if(key!==resultKey){
       resultKey=key;$("results").replaceChildren();
@@ -104,7 +105,7 @@ $("volume").addEventListener("input",()=>{volumeDrag=true;pendingVolume=Number($
 $("volume").addEventListener("change",()=>{volumeDrag=false;flushVolume()});
 $("volume").addEventListener("pointercancel",()=>{volumeDrag=false;flushVolume()});
 function flushVolume(){clearTimeout(volumeTimer);if(pendingVolume!==null){const value=pendingVolume;pendingVolume=null;send({cmd:"volume",value})}}
-$("search-form").onsubmit=async e=>{e.preventDefault();const query=$("query").value.trim();if(!query||$("search").disabled)return;searchPendingUntil=performance.now()+2000;$("search").disabled=true;label("search-note",words.searching);if(!await send({cmd:"search",query})){searchPendingUntil=0;$("search").disabled=false}};
+$("search-form").onsubmit=async e=>{e.preventDefault();const query=$("query").value.trim();if(!query||$("search").disabled)return;searchPendingQuery=query;searchPendingUntil=performance.now()+2000;$("search").disabled=true;label("search-note",words.searching);if(!await send({cmd:"search",query})){searchPendingUntil=0;$("search").disabled=false}};
 $("cover").onerror=()=>{$("cover").hidden=true;$("placeholder").hidden=false};
 setInterval(()=>{if(authorized&&!seekDrag)renderProgress()},150);
 online(false);poll();

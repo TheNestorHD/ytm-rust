@@ -595,7 +595,7 @@ settings-counting-downloads = Counting downloads…
 
 # Optional local Lua extensions.
 settings-lua-plugins = Plugins
-settings-lua-note = Experimental Lua extensions. Only enable trusted scripts. Autostart applies to exact approved code. No arbitrary file or network access; the local OBS bridge requires explicit permission.
+settings-lua-note = Experimental Lua extensions. Only enable trusted scripts. Autostart applies to exact approved code. No arbitrary file or network access; OBS and Remote Control require explicit permissions.
 settings-lua-folder = Plugins folder
 settings-lua-open = Open folder
 settings-lua-refresh = Refresh plugins
