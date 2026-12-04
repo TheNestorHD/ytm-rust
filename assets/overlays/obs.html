@@ -39,6 +39,7 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 .lyric-row:dir(rtl) .lyric-word{background-image:linear-gradient(to left,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%)}
 #credit{position:absolute;bottom:3px;left:0;right:0;font-size:12px;color:#ddd;text-shadow:0 2px 4px #000}
 #credit a{color:inherit;text-decoration:none}
+#estimated{position:absolute;right:10px;top:4px;font-size:15px;font-weight:650;opacity:.65;color:#fff;text-shadow:0 1px 4px #000;pointer-events:none}
 </style>
 </head>
 <body>
@@ -52,7 +53,7 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 </div></section>
 <section id="cover" hidden><img id="cover-art" alt="" referrerpolicy="no-referrer"></section>
 <section id="progress-only" hidden><div class="progress"><div class="fill" id="fill2"></div></div><div class="times"><span id="elapsed2"></span><span id="total2"></span></div></section>
-<section id="lyrics" hidden><div id="lyric-stage"></div><div id="credit" hidden><a id="provider" rel="noreferrer noopener" target="_blank"></a> <a id="submitter" rel="noreferrer noopener" target="_blank"></a></div></section>
+<section id="lyrics" hidden><div id="lyric-stage"></div><span id="estimated" title="Estimated timing — lyrics have no timestamps" aria-label="Estimated timing" hidden>≈</span><div id="credit" hidden><a id="provider" rel="noreferrer noopener" target="_blank"></a> <a id="submitter" rel="noreferrer noopener" target="_blank"></a></div></section>
 </div>
 <script>
 "use strict";
@@ -140,7 +141,7 @@ function renderLyrics(now,animate=true){
   }
   // Short gaps retain the fully sung line until its successor starts. Long
   // instrumental gaps let the old line fade out while keeping the preview.
-  if(current&&time>current.end_ms+1000)current=null;
+  if(current&&!timeline.estimated&&time>current.end_ms+1000)current=null;
   const desired=new Map();
   if(current)desired.set(keyFor(current),{cue:current,role:"current"});
   if(next)desired.set(keyFor(next),{cue:next,role:"next"});
@@ -152,7 +153,8 @@ function renderLyrics(now,animate=true){
   for(const [key,item] of desired){
     const row=rows.get(key)||makeRow(item.cue,key,item.role,animate);
     setRole(row,item.role);
-    if(item.role==="current")highlight(row,time);
+    // Untimed text scrolls at an estimated pace, never pretending to have word timing.
+    if(item.role==="current")highlight(row,timeline.estimated?Infinity:time);
     else highlight(row,-Infinity);
   }
   // Keep the container mounted even between lines; exiting nodes can finish
@@ -194,11 +196,12 @@ function apply(data){
     timeline=nextTimeline;
     lyricClock=reanchor(lyricClock,timeline.clock_ms,now,rate,lyricReset);
     const credit=timeline.credit;
+    hidden($("estimated"),!timeline.estimated);
     hidden($("credit"),!credit);
     $("lyrics").classList.toggle("has-credit",!!credit);
     link("provider",credit?.label||"",credit?.url);
     link("submitter",credit?.submitter?"· "+credit.submitter[0]:"",credit?.submitter?.[1]);
-    show(true);renderLyrics(now,!lyricReset);
+    show(timeline.lines.length>0);renderLyrics(now,!lyricReset);
   }
 }
 function expire(){
