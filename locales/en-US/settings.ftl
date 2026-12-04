@@ -616,3 +616,6 @@ settings-lua-dropped = Dropped events
 settings-lua-enable = Enable
 settings-lua-disable = Disable
 settings-lua-action = Run action
+
+settings-lua-manage = Manage plugins
+settings-lua-configure = Configure

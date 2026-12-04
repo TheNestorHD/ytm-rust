@@ -258,6 +258,14 @@ impl Manager {
 
     pub fn folder(&self) -> &Path { &self.folder }
     pub fn scanned(&self) -> bool { self.scanned }
+
+    pub fn catalog(&self) -> Vec<(String, String)> {
+        self.entries.iter().map(|e| (e.manifest.id.clone(), e.manifest.name.clone())).collect()
+    }
+
+    pub fn name(&self, id: &str) -> Option<&str> {
+        self.entries.iter().find(|e| e.manifest.id == id).map(|e| e.manifest.name.as_str())
+    }
     pub fn scan_errors(&self) -> &[String] { &self.errors }
 
     pub fn has_workers(&self) -> bool {

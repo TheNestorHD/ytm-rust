@@ -507,3 +507,6 @@ settings-lua-dropped = Eventos descartados
 settings-lua-enable = Activar
 settings-lua-disable = Desactivar
 settings-lua-action = Ejecutar acción
+
+settings-lua-manage = Administrar plugins
+settings-lua-configure = Configurar

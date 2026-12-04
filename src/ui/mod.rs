@@ -868,6 +868,7 @@ pub struct App {
     /// box is looking for.
     settings_open: bool,
     settings_tab: pages::SettingsTab,
+    settings_plugin: Option<String>,
     settings_query: String,
     /// In a narrow window, a category rather than the list of them.
     settings_page: bool,
@@ -1378,6 +1379,7 @@ impl App {
             row_drag: None,
             settings_open: false,
             settings_tab: Default::default(),
+            settings_plugin: None,
             settings_query: String::new(),
             settings_page: false,
             palette: Default::default(),

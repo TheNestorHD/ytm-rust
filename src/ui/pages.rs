@@ -1891,13 +1891,14 @@ impl SettingsTab {
     ];
 
     /// The categories under their group's heading.
-    fn groups() -> [(&'static str, &'static [Self]); 4] {
+    fn groups() -> [(&'static str, &'static [Self]); 5] {
         use SettingsTab::*;
         [
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
             (tr!("settings-group-look"), &[Themes, Appearance, Mini, AppIcon]),
             (tr!("settings-group-accounts"), &[Account, Connections, Discord]),
-            (tr!("settings-group-app"), &[General, Downloads, Plugins, Shortcuts, Advanced, About]),
+            (tr!("settings-group-app"), &[General, Downloads, Shortcuts, Advanced, About]),
+            (tr!("settings-lua-plugins"), &[Plugins]),
         ]
     }
 
@@ -1919,7 +1920,7 @@ impl SettingsTab {
             Self::Discord => "Discord",
             Self::General => tr!("settings-general"),
             Self::Downloads => tr!("settings-downloads"),
-            Self::Plugins => tr!("settings-lua-plugins"),
+            Self::Plugins => tr!("settings-lua-manage"),
             Self::Shortcuts => tr!("settings-keyboard-shortcuts"),
             Self::Advanced => tr!("settings-advanced"),
             Self::About => tr!("settings-about"),
@@ -2133,17 +2134,17 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
 /// here are waiting on is a button in it, so nothing on the page moves for it.
 fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 10.0 } else { 24.0 }, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let page = if filtering() { tr!("settings-search-results") } else { app.settings_tab.label() };
+    let page = if filtering() { tr!("settings-search-results") } else { settings_page_name(app) }.to_owned();
     if !narrow {
         row.label(RichText::new(tr!("settings-title")).font(theme::regular(14.5)).color(theme::text_dim()));
         widgets::icon_at(&row, pos2(row.cursor().left() + 11.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_faint());
         row.add_space(22.0);
-        row.label(RichText::new(page).font(theme::semibold(14.5)).color(theme::text()));
+        row.label(RichText::new(&page).font(theme::semibold(14.5)).color(theme::text()));
     } else if app.settings_page && !filtering() {
         if widgets::icon_button(&mut row, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
             app.settings_page = false;
         }
-        row.label(RichText::new(page).font(theme::bold(17.0)).color(theme::text()));
+        row.label(RichText::new(&page).font(theme::bold(17.0)).color(theme::text()));
     } else {
         row.add_space(6.0);
         row.label(RichText::new(tr!("settings-title")).font(theme::bold(19.0)).color(theme::text()));
@@ -2205,8 +2206,18 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
 
 /// The settings on show, in a column down the middle of `rect`; in a search, every one
 /// that matches.
+fn settings_page_name(app: &App) -> &str {
+    if app.settings_tab == SettingsTab::Plugins {
+        if let Some(name) = app.settings_plugin.as_deref().and_then(|id| app.plugins.name(id)) {
+            return name;
+        }
+    }
+    app.settings_tab.label()
+}
+
 fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
-    let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
+    let page_id = (!filtering()).then(|| (app.settings_tab.label(), app.settings_plugin.clone()));
+    let mut area = egui::ScrollArea::vertical().id_salt(("settings", page_id)).auto_shrink(false);
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
@@ -2224,6 +2235,9 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
                     FILTER.with_borrow_mut(|f| f.tab = tab.label());
                     settings_tab(app, ui, tab);
                 }
+                for (id, _) in app.plugins.catalog() {
+                    settings_lua_detail(app, ui, &id);
+                }
                 if FILTER.with_borrow(|f| f.total == 0) {
                     // In the middle of the column, as the other empty pages, not a line in its corner.
                     ui.add_space(96.0);
@@ -2236,7 +2250,15 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
                 }
             } else {
                 FILTER.with_borrow_mut(|f| f.tab = app.settings_tab.label());
-                settings_tab(app, ui, app.settings_tab);
+                if app.settings_tab == SettingsTab::Plugins {
+                    if let Some(id) = app.settings_plugin.clone().filter(|id| app.plugins.name(id).is_some()) {
+                        settings_lua_detail(app, ui, &id);
+                    } else {
+                        settings_lua_plugins(app, ui);
+                    }
+                } else {
+                    settings_tab(app, ui, app.settings_tab);
+                }
             }
             ui.add_space(32.0);
         });
@@ -2289,6 +2311,7 @@ fn settle_room(ctx: &egui::Context, needed: f32, fill: f32, h: f32) -> f32 {
 /// Picking a category ends a search: it's where you were looking to go.
 fn settings_open(app: &mut App, tab: SettingsTab) {
     app.settings_tab = tab;
+    app.settings_plugin = None;
     app.settings_query.clear();
     app.settings_page = true;
 }
@@ -2344,34 +2367,53 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 /// The categories under their groups' headings. `chevrons`: a narrow window's list, where
 /// each one opens as a page of its own.
 fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
+    if !app.plugins.scanned() {
+        app.plugins.refresh();
+    }
+    let catalog = app.plugins.catalog();
     let accent = app.accent_color();
     let mut pick = None;
+    let mut plugin_pick = None;
     egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
             ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
             for &tab in tabs {
-                let selected = !chevrons && !filtering() && tab == app.settings_tab;
+                let selected = !chevrons && !filtering() && tab == app.settings_tab && (tab != SettingsTab::Plugins || app.settings_plugin.is_none());
                 if settings_nav_row(ui, tab, selected, chevrons, accent).clicked() {
                     pick = Some(tab);
+                }
+                if tab == SettingsTab::Plugins {
+                    for (id, name) in &catalog {
+                        let selected = !chevrons && !filtering() && app.settings_tab == SettingsTab::Plugins && app.settings_plugin.as_deref() == Some(id.as_str());
+                        let clicked = ui.push_id(("plugin-nav", id), |ui| settings_nav_named(ui, SettingsTab::Plugins, name, selected, chevrons, accent).clicked()).inner;
+                        if clicked { plugin_pick = Some(id.clone()); }
+                    }
                 }
             }
         }
         ui.add_space(10.0);
     });
-    if let Some(t) = pick {
+    if let Some(id) = plugin_pick {
+        settings_open(app, SettingsTab::Plugins);
+        app.settings_plugin = Some(id);
+    } else if let Some(t) = pick {
         settings_open(app, t);
     }
 }
 
 fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
+    settings_nav_named(ui, tab, tab.label(), selected, chevron, accent)
+}
+
+fn settings_nav_named(ui: &mut Ui, tab: SettingsTab, label: &str, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 44.0 } else { 32.0 }), Sense::click());
-    let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     // Too long for the column, it ends in "…", in full on hover.
     let room = rect.width() - 40.0 - if chevron { 32.0 } else { 10.0 };
-    let text = widgets::galley_based(ui, tab.label(), theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base());
-    let resp = if widgets::is_elided(&text, tab.label()) { resp.on_hover_text(tab.label()) } else { resp };
+    let text = widgets::galley_based(ui, label, theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base());
+    let resp = if widgets::is_elided(&text, label) { resp.on_hover_text(label) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     if h + s > 0.0 {
@@ -3483,13 +3525,12 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
 /// Settings › Plugins. Source code is read only when explicitly scanning this folder;
 /// enabling runs the reviewed, in-memory copy, not whatever a file becomes later.
 fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
-    use crate::plugins::Phase;
     if !filtering() && !app.plugins.scanned() {
         app.plugins.refresh();
     }
     let running = app.plugins.has_workers();
     let rows = app.plugins.rows();
-    settings_section(ui, tr!("settings-lua-plugins"), None, Some(tr!("settings-lua-note")), |ui| {
+    settings_section(ui, tr!("settings-lua-manage"), None, Some(tr!("settings-lua-note")), |ui| {
         let folder = app.plugins.folder().display().to_string();
         setting_row(ui, tr!("settings-lua-folder"), Some(&folder), |ui| {
             if pill(ui, tr!("settings-lua-open"), None, false).clicked() {
@@ -3526,6 +3567,24 @@ fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
         }
         for row in rows {
             divider(ui);
+            setting_row(ui, &row.name, Some(&row.description), |ui| {
+                if pill(ui, tr!("settings-lua-configure"), None, false).clicked() {
+                    settings_open(app, SettingsTab::Plugins);
+                    app.settings_plugin = Some(row.id.clone());
+                }
+            });
+        }
+    });
+}
+
+/// Every installed plugin has its own settings page, regardless of whether it is running.
+fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
+    use crate::plugins::Phase;
+    let Some(row) = app.plugins.rows().into_iter().find(|r| r.id == id) else {
+        return;
+    };
+    ui.push_id(("plugin-detail", id), |ui| {
+        settings_section(ui, &row.name, None, Some(tr!("settings-lua-note")), |ui| {
             let title = format!("{} · {}", row.name, row.id);
             let phase = match row.phase {
                 Phase::Disabled => tr!("settings-lua-disabled"),
@@ -3567,9 +3626,10 @@ fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
                     });
                 }
             });
-        }
+        });
     });
 }
+
 
 /// Settings › Advanced: how the window's drawn, which takes a restart.
 fn settings_advanced(app: &mut App, ui: &mut Ui) {
