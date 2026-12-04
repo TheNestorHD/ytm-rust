@@ -12,7 +12,7 @@ const PAGE: &str = include_str!("../../assets/overlays/obs.html");
 const MAX_HEADER: usize = 8192;
 const REQUEST_LIMIT: Duration = Duration::from_millis(500);
 const IO_TIMEOUT: Duration = Duration::from_millis(150);
-const EMPTY: &str = r#"{"snapshot":{"track":null,"state":"idle","position_ms":0,"duration_ms":0,"volume":0},"position_ms":0,"speed":1,"lyric":null,"config":{"theme":"dark","accent":"#ff4e45","show_cover":true,"show_progress":true,"hide_paused":false,"lyrics_size":42}}"#;
+const EMPTY: &str = r##"{"snapshot":{"track":null,"state":"idle","position_ms":0,"duration_ms":0,"volume":0},"position_ms":0,"speed":1,"lyric":null,"config":{"theme":"dark","accent":"#ff4e45","show_cover":true,"show_progress":true,"hide_paused":false,"lyrics_size":42}}"##;
 
 pub(super) fn valid_token(token: &str) -> bool {
     token.len() == 32 && token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
