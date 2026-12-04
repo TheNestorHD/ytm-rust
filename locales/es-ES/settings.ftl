@@ -486,7 +486,7 @@ settings-counting-downloads = Contando descargas…
 
 # Extensiones Lua locales opcionales.
 settings-lua-plugins = Plugins
-settings-lua-note = Extensiones experimentales en Lua. Activa solo scripts de confianza. El inicio automático opcional solo se aplica al código aprobado. Sin acceso arbitrario a archivos ni red.
+settings-lua-note = Extensiones experimentales en Lua. Activa solo scripts de confianza. El inicio automático solo se aplica al código aprobado. Sin acceso arbitrario a archivos ni red; el puente local OBS requiere un permiso explícito.
 settings-lua-folder = Carpeta de plugins
 settings-lua-open = Abrir carpeta
 settings-lua-refresh = Actualizar plugins
@@ -517,3 +517,8 @@ settings-lua-autostart-desc = Recordar esta versión aprobada. Desactivar revoca
 settings-lua-copy = Copiar
 settings-lua-events = Eventos recientes
 settings-lua-settings-note = Detén el plugin para editar. Los cambios se aplican al activarlo de nuevo.
+
+settings-lua-obs = OBS Overlays
+settings-lua-obs-desc = Instala la extensión para fuentes de navegador de canción actual, portada, progreso y letra. Detén los plugins activos antes de instalar.
+settings-lua-installed = Instalado
+settings-lua-obs-permission = Sirve metadatos y la línea de letra actual en una dirección HTTP local de solo lectura. Las URL contienen un token privado: no las publiques ni compartas.

@@ -595,7 +595,7 @@ settings-counting-downloads = Counting downloads…
 
 # Optional local Lua extensions.
 settings-lua-plugins = Plugins
-settings-lua-note = Experimental Lua extensions. Only enable trusted scripts. Optional autostart applies only to the exact approved code. No arbitrary file or network access.
+settings-lua-note = Experimental Lua extensions. Only enable trusted scripts. Autostart applies to exact approved code. No arbitrary file or network access; the local OBS bridge requires explicit permission.
 settings-lua-folder = Plugins folder
 settings-lua-open = Open folder
 settings-lua-refresh = Refresh plugins
@@ -626,3 +626,8 @@ settings-lua-autostart-desc = Remember this exact approved version. Disable to r
 settings-lua-copy = Copy
 settings-lua-events = Recent events
 settings-lua-settings-note = Stop the plugin to edit. Changes apply when enabled again.
+
+settings-lua-obs = OBS Overlays
+settings-lua-obs-desc = Install the extension for now playing, cover art, progress and lyrics browser sources. Stop active plugins before installing.
+settings-lua-installed = Installed
+settings-lua-obs-permission = Serves metadata and the current lyric line on a read-only local HTTP listener. URLs contain a private token: do not publish or share them.

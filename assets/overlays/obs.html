@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ytm-rs OBS Overlays</title>
+<style>
+:root{color-scheme:dark;--accent:#ff4e45;--bg:rgba(18,20,26,.92);--text:#fff;--muted:#c2c6d0;--track:rgba(255,255,255,.17);--lyric-size:42px}
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0;overflow:hidden;background:transparent;font-family:"Segoe UI",Arial,sans-serif;color:var(--text)}
+body.light{color-scheme:light;--bg:rgba(250,250,253,.94);--text:#171a20;--muted:#535762;--track:rgba(0,0,0,.16)}
+body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
+[hidden]{display:none!important}
+#root{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+.card{width:100%;max-height:100%;border-radius:20px;background:var(--bg);padding:16px;display:flex;gap:18px;align-items:center;overflow:hidden}
+.art{width:clamp(52px,14vw,116px);height:clamp(52px,14vw,116px);max-height:calc(100vh - 24px);flex-shrink:0;aspect-ratio:1;border-radius:12px;object-fit:cover;background:var(--track)}
+.meta{min-width:0;flex:1}
+.title,.artist,.album{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.title{font-weight:720;font-size:clamp(18px,4.2vw,30px);letter-spacing:-.02em}
+.artist{color:var(--muted);font-size:clamp(13px,2.8vw,21px);margin-top:4px}
+.album{color:var(--muted);font-size:clamp(10px,2vw,14px);margin-top:4px}
+.status{font-size:11px;font-weight:600;letter-spacing:.1em;color:var(--accent);text-transform:uppercase;margin-bottom:4px}
+.progress{height:6px;border-radius:999px;background:var(--track);overflow:hidden}
+.fill{height:100%;width:0%;background:var(--accent);border-radius:999px}
+.times{font-size:12px;font-variant-numeric:tabular-nums;display:flex;justify-content:space-between;color:var(--muted);margin-top:5px}
+#card-progress{margin-top:9px}
+#cover img{display:block;width:100%;height:100%;object-fit:contain;border-radius:16px}
+#progress-only{width:100%;padding:10px 12px;background:var(--bg);border-radius:12px}
+#lyrics{max-width:100%;text-align:center;padding:12px 20px}
+#words{font-size:var(--lyric-size);line-height:1.15;font-weight:750;white-space:pre-wrap;overflow-wrap:anywhere;text-shadow:0 2px 6px #000,0 0 12px #000;color:white}
+#credit{margin-top:7px;font-size:13px;color:#ddd;text-shadow:0 2px 4px #000}
+#credit a{color:inherit;text-decoration:none}
+</style>
+</head>
+<body>
+<div id="root" hidden>
+<section id="now-playing" class="card" hidden>
+<img class="art" id="art" alt="" referrerpolicy="no-referrer" hidden>
+<div class="meta">
+<div class="status" id="status"></div>
+<div class="title" id="title"></div><div class="artist" id="artist"></div><div class="album" id="album"></div>
+<div id="card-progress"><div class="progress"><div class="fill" id="fill"></div></div><div class="times"><span id="elapsed"></span><span id="total"></span></div></div>
+</div></section>
+<section id="cover" hidden><img id="cover-art" alt="" referrerpolicy="no-referrer"></section>
+<section id="progress-only" hidden><div class="progress"><div class="fill" id="fill2"></div></div><div class="times"><span id="elapsed2"></span><span id="total2"></span></div></section>
+<section id="lyrics" hidden><div id="words"></div><div id="credit"><a id="provider" rel="noreferrer noopener" target="_blank"></a> <a id="submitter" rel="noreferrer noopener" target="_blank"></a></div></section>
+</div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const kind=location.pathname.split("/").pop();
+const names={"now-playing":"now-playing","cover":"cover","progress":"progress-only","lyrics":"lyrics"};
+let frame=null, at=0, lastArt="", lastPoll=0;
+const root=$("root");
+if(names[kind]) $(names[kind]).hidden=false;
+function safeHttps(s){try{const u=new URL(s);return u.protocol==="https:"?u.href:""}catch(_){return ""}}
+function text(id,value){const el=$(id);const t=String(value??"");if(el.textContent!==t)el.textContent=t}
+function image(id,url){const el=$(id);if(url){if(el.getAttribute("src")!==url)el.src=url;el.hidden=false}else{el.removeAttribute("src");el.hidden=true}}
+function link(id,label,url){const el=$(id);text(id,label);const safe=safeHttps(url);if(safe)el.href=safe;else el.removeAttribute("href")}
+function clock(ms){const s=Math.max(0,Math.floor(ms/1000));return (s>=3600?Math.floor(s/3600)+":"+String(Math.floor(s/60)%60).padStart(2,"0"):Math.floor(s/60))+":"+String(s%60).padStart(2,"0")}
+function apply(data){
+  const s=data.snapshot||{}, t=s.track, c=data.config||{};
+  frame=data; at=performance.now(); lastPoll=at;
+  document.body.className=["light","transparent"].includes(c.theme)?c.theme:"";
+  if(/^#[0-9a-fA-F]{6}$/.test(c.accent))document.documentElement.style.setProperty("--accent",c.accent);
+  document.documentElement.style.setProperty("--lyric-size",Math.min(72,Math.max(24,Number(c.lyrics_size)||42))+"px");
+  root.hidden=!t||s.state==="idle"||(c.hide_paused&&s.state!=="playing");
+  if(root.hidden)return;
+  const art=safeHttps(t.cover_url);
+  if(kind==="now-playing"){
+    text("title",t.title);text("artist",t.artist);text("album",t.album);
+    text("status",s.state==="buffering"?"Buffering":s.state==="paused"?"Paused":"Now playing");
+    $("album").hidden=!t.album;
+    image("art",c.show_cover?art:"");
+    $("card-progress").hidden=!c.show_progress;
+  }else if(kind==="cover"){
+    image("cover-art",art);root.hidden=!art;
+  }else if(kind==="lyrics"){
+    const line=data.lyric;
+    root.hidden=!line||!line.text;
+    text("words",line?.text||"");
+    link("provider",line?.provider||"",line?.source_url);
+    link("submitter",line?.submitter?"· "+line.submitter[0]:"",line?.submitter?.[1]);
+  }
+  if(art!==lastArt)lastArt=art;
+}
+function updateClock(){
+  if(frame&&!root.hidden&&(kind==="now-playing"||kind==="progress")){
+    const s=frame.snapshot||{};
+    const duration=Math.max(0,Number(s.duration_ms)||0);
+    const extra=s.state==="playing"?Math.min(1000,performance.now()-at)*(Number(frame.speed)||1):0;
+    const pos=Math.max(0,Math.min(duration||Infinity,(Number(frame.position_ms)||0)+extra));
+    const percent=duration?Math.min(100,pos/duration*100):0;
+    for(const id of ["fill","fill2"])$(id).style.width=percent+"%";
+    for(const id of ["elapsed","elapsed2"])text(id,clock(pos));
+    for(const id of ["total","total2"])text(id,duration?clock(duration):"–");
+  }
+  if(lastPoll&&performance.now()-lastPoll>2000)root.hidden=true;
+  requestAnimationFrame(updateClock);
+}
+async function poll(){
+  if(!names[kind])return;
+  try{
+    const result=await fetch("state.json",{cache:"no-store",credentials:"omit"});
+    if(!result.ok)throw Error("offline");
+    apply(await result.json());
+  }catch(_){root.hidden=true;frame=null}
+  setTimeout(poll,250);
+}
+poll(); requestAnimationFrame(updateClock);
+</script>
+</body>
+</html>

@@ -112,3 +112,7 @@ The native Stream Deck WebSocket remains unchanged: ws://127.0.0.1:26540. Upstre
 ### Revision 2 example
 
 Copy the directory examples/plugins/stream-api-example to the app's plugins folder, stop active plugins, then refresh Manage plugins. Open its individual settings page. Configure the prefix, event mode and logging option before enabling it. Verify the Copy WebSocket URL button and restart with explicit autostart enabled. Its counter tests private storage; it does not connect to any socket or send data to Streamer.bot. It is a test plugin only.
+
+## API v1, revision 3 (OBS branch)
+
+The opt-in `obs_overlay` permission adds `ytm.overlay_url(kind)` for four host-owned local browser sources: now-playing, cover, progress and lyrics. It does not provide arbitrary network or file access. See [OBS Overlays](obs-overlays.md) for setup, security boundaries and tests. The existing WebSocket and queue remain unchanged.

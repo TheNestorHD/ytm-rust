@@ -1,0 +1,30 @@
+# OBS Overlays — first experimental streaming plugin
+
+No dependencies added; the existing Lua runtime and settings manager are used. The native host provides an opt-in, loopback-only HTTP bridge. Lua registers four copy buttons with `ytm.overlay_url(kind)` after granting the `obs_overlay` permission. The existing Stream Deck WebSocket, YouTube authentication, playback, audio/video decoding, downloaders and queue are untouched.
+
+## Install and use
+
+1. Settings > Plugins > Manage plugins. Stop active plugins first, then click Install at OBS Overlays.
+2. Open OBS Overlays in the Plugins navigation. Choose the HTTP port, theme, accent, cover/progress visibility, paused behavior and lyrics font size while disabled.
+3. Enable. Copy each URL via the buttons. In OBS, add a Browser source, paste a URL, and set the dimensions below. Do not use Local file mode.
+4. Enable Start automatically if desired, after reviewing the exact approved plugin source. The token remains stable across normal restarts and disable/enable. If the port changes, copy new URLs. URLs contain a local private token; do not share them or include them in screenshots or scene exports without reviewing them. To rotate the token later, clear its local saved preference with the app closed (there is not yet a reset button).
+5. If OBS started before the plugin, refresh the Browser source after the plugin is enabled. A source that already loaded recovers automatically from an interrupted listener.
+
+| Source | Suggested dimensions |
+| --- | --- |
+| Now playing | 760 x 160 |
+| Cover | 512 x 512 |
+| Progress | 600 x 64 |
+| Lyrics | 1200 x 180 |
+
+Lyrics show only the active timed line from the currently selected lyrics provider, using the player's existing timing adjustment and output latency. Untimed lyrics and instrumental gaps are blank. Provider attribution and Unison contributor attribution are displayed where available. Only show lyrics/cover art in broadcasts when you have the necessary permissions. No video, queue or whole lyrics file is served.
+
+## Scope and security
+
+HTTP uses 127.0.0.1 only (default port 26541, configurable among 26541–26549), per-plugin random token in the URL, exact Host checks, same-origin GET-only routes, no CORS, no filesystem, no remote controls, and bounded request size/time. The player publishes a bounded snapshot at the existing plugin poll cadence (250 ms). Browser sources interpolate progress locally. The fixed embedded HTML uses textContent for dynamic strings and only HTTPS cover URLs. No external scripts or libraries. No additional process. Disable/failure/exit stops the listener. The local URL is a capability, not a security boundary against other software on your computer. This does not permit LAN access; that will be addressed separately with explicit user opt-in and authentication for Remote Control.
+
+The first version uses a host-owned page set rather than allowing arbitrary Lua HTTP routes or file serving. The `obs_overlay` permission is specific to this capability. The Lua event API remains backward-compatible (revision 3). There is no Streamer.bot import string, Song Requests or queue integration here; upstream issue #606 remains untouched.
+
+## Verification
+
+Build with `cargo build --release --locked`. Run `cargo test --locked plugins::overlay::tests`, then test all four Browser sources, pause/resume, seek, next, no timed lyrics, disabled plugin, port conflict, autostart, source refresh and unchanged MP3 downloads. Check private URLs persist after clean restart, and compare CPU/RAM with the plugin off/on. The current implementation is an experimental first build, not yet validated on the user's Windows machine or OBS.

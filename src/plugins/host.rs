@@ -48,6 +48,7 @@ pub struct PluginPrefs {
     pub approval: Option<String>,
     pub settings: BTreeMap<String, String>,
     pub storage: BTreeMap<String, String>,
+    pub overlay_token: Option<String>,
 }
 
 impl PluginPrefs {
@@ -81,17 +82,22 @@ pub(super) struct Shared {
     storage_allowed: bool,
     settings: Arc<BTreeMap<String, String>>,
     storage: Arc<Mutex<BTreeMap<String, String>>>,
+    overlay_base: Option<String>,
 }
 
 impl Shared {
     pub(super) fn new(manifest: &Manifest, prefs: &PluginPrefs) -> Self {
         let storage = if manifest.has("storage") && valid_storage(&prefs.storage) { prefs.storage.clone() } else { BTreeMap::new() };
-        Self { storage_allowed: manifest.has("storage"), settings: Arc::new(manifest.settings.iter().map(|s| (s.key.clone(), prefs.value(s))).collect()), storage: Arc::new(Mutex::new(storage)) }
+        Self { storage_allowed: manifest.has("storage"), settings: Arc::new(manifest.settings.iter().map(|s| (s.key.clone(), prefs.value(s))).collect()), storage: Arc::new(Mutex::new(storage)), overlay_base: None }
     }
 
     #[cfg(test)]
     pub(super) fn test() -> Self {
-        Self { storage_allowed: false, settings: Arc::new(BTreeMap::new()), storage: Arc::new(Mutex::new(BTreeMap::new())) }
+        Self { storage_allowed: false, settings: Arc::new(BTreeMap::new()), storage: Arc::new(Mutex::new(BTreeMap::new())), overlay_base: None }
+    }
+
+    pub(super) fn set_overlay(&mut self, base: String) {
+        self.overlay_base = Some(base);
     }
 
     pub(super) fn stored(&self) -> Option<BTreeMap<String, String>> {
@@ -100,6 +106,14 @@ impl Shared {
     }
 
     pub(super) fn register(&self, lua: &Lua, host: &Table, report: Arc<Mutex<Report>>) -> mlua::Result<()> {
+        let base = self.overlay_base.clone();
+        host.raw_set("overlay_url", lua.create_function(move |_, kind: String| {
+            let base = base.as_deref().ok_or_else(|| err("obs_overlay permission and a running listener required"))?;
+            if !super::overlay::is_page(&kind) {
+                return Err(err("unknown overlay type"));
+            }
+            Ok(format!("{base}/{kind}"))
+        })?)?;
         let settings = self.settings.clone();
         host.raw_set("get_setting", lua.create_function(move |_, key: String| Ok(settings.get(&key).cloned()))?)?;
         let storage = self.storage.clone();

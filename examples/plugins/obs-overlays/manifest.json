@@ -1,0 +1,86 @@
+{
+  "id": "obs-overlays",
+  "name": "OBS Overlays",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Local read-only browser sources for now playing, cover art, playback progress and synchronized lyrics. URLs contain a private access token.",
+  "permissions": [
+    "obs_overlay"
+  ],
+  "settings": [
+    {
+      "key": "port",
+      "label": "Local HTTP port",
+      "kind": "choice",
+      "default": "26541",
+      "choices": [
+        "26541",
+        "26542",
+        "26543",
+        "26544",
+        "26545",
+        "26546",
+        "26547",
+        "26548",
+        "26549"
+      ]
+    },
+    {
+      "key": "theme",
+      "label": "Overlay style",
+      "kind": "choice",
+      "default": "dark",
+      "choices": [
+        "dark",
+        "light",
+        "transparent"
+      ]
+    },
+    {
+      "key": "accent",
+      "label": "Accent color",
+      "kind": "choice",
+      "default": "red",
+      "choices": [
+        "red",
+        "orange",
+        "purple",
+        "blue",
+        "green",
+        "white"
+      ]
+    },
+    {
+      "key": "show_cover",
+      "label": "Show cover in now playing",
+      "kind": "boolean",
+      "default": "true"
+    },
+    {
+      "key": "show_progress",
+      "label": "Show progress in now playing",
+      "kind": "boolean",
+      "default": "true"
+    },
+    {
+      "key": "hide_paused",
+      "label": "Hide when paused or buffering",
+      "kind": "boolean",
+      "default": "false"
+    },
+    {
+      "key": "lyrics_size",
+      "label": "Lyrics font size (px)",
+      "kind": "choice",
+      "default": "42",
+      "choices": [
+        "24",
+        "32",
+        "42",
+        "54",
+        "64",
+        "72"
+      ]
+    }
+  ]
+}

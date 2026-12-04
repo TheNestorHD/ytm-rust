@@ -224,6 +224,26 @@ impl App {
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             volume: (self.audio.volume() * 100.0).round() / 100.0,
         };
+        if self.plugins.needs_overlay() {
+            let position = self.audio.status.position_smooth();
+            let lyric = if self.buffering { None } else {
+                self.lyrics.as_ref().and_then(|(id, set)| {
+                    if self.playing_id() != Some(id.as_str()) { return None; }
+                    let lyrics = set.get(self.lyric_prefs.choose(id, set)?)?;
+                    if lyrics.sync == crate::lyrics::Sync::None { return None; }
+                    let pos = position.as_secs_f64() - self.audio.status.lyric_latency().as_secs_f64();
+                    let t = ((pos - self.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word)) * 1000.0) as i32;
+                    let line = lyrics.lines.iter().find(|l| !l.instrumental && l.start <= t && t < l.end())?;
+                    Some(crate::plugins::LyricLine {
+                        text: crate::lyrics::line_words(line).chars().take(1024).collect(),
+                        provider: lyrics.provider.name().to_owned(),
+                        source_url: lyrics.unison.as_ref().map(|u| u.song_url()),
+                        submitter: lyrics.unison.as_ref().and_then(|u| u.submitter.as_ref()).map(|(name, key)| (name.clone(), crate::lyrics::UnisonCredit::submitter_url(key))),
+                    })
+                })
+            };
+            self.plugins.publish_overlay(&snap, position.as_millis().min(u64::MAX as u128) as u64, self.audio.status.speed(), lyric.as_ref());
+        }
         self.plugins.publish(snap);
     }
 

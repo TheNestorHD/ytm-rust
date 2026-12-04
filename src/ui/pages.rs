@@ -3557,6 +3557,17 @@ fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        divider(ui);
+        setting_row(ui, tr!("settings-lua-obs"), Some(tr!("settings-lua-obs-desc")), |ui| {
+            let installed = app.plugins.name("obs-overlays").is_some();
+            ui.add_enabled_ui(!running && !installed, |ui| {
+                if pill(ui, if installed { tr!("settings-lua-installed") } else { tr!("settings-lua-install") }, None, false).clicked() {
+                    if let Err(e) = app.plugins.install_obs_overlays() {
+                        app.toast(e.to_string());
+                    }
+                }
+            });
+        });
         if !filtering() {
             if rows.is_empty() {
                 ui.label(tr!("settings-lua-empty"));
@@ -3596,6 +3607,9 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
             let permission = if row.control { tr!("settings-lua-control") } else { tr!("settings-lua-readonly") };
             let mut desc = format!("{} · {} · {}\n{}", row.version, phase, permission, row.description);
             if !row.permissions.is_empty() { desc.push_str(&format!("\n{}: {}", tr!("settings-lua-permissions"), row.permissions.join(", "))); }
+            if row.permissions.iter().any(|p| p == "obs_overlay") {
+                desc.push_str(&format!("\n{}", tr!("settings-lua-obs-permission")));
+            }
             if !row.last_log.is_empty() {
                 desc.push_str(&format!("\n{}: {}", tr!("settings-lua-log"), row.last_log));
             }

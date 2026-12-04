@@ -3,7 +3,9 @@
 //! in-process interpreter for trusted scripts, NOT a hostile-code security boundary.
 
 mod host;
+mod overlay;
 pub use host::{Setting, SettingKind};
+pub use overlay::LyricLine;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -19,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const API_VERSION: u32 = 1;
-const API_REVISION: u32 = 2;
+const API_REVISION: u32 = 3;
 const MAX_PLUGINS: usize = 32;
 const MAX_ACTIVE: usize = 8;
 const MAX_SOURCE: usize = 128 * 1024;
@@ -52,7 +54,7 @@ impl Manifest {
         anyhow::ensure!(!self.version.trim().is_empty() && self.version.len() <= 32, "invalid plugin version");
         anyhow::ensure!(self.description.len() <= 512, "plugin description too long");
         anyhow::ensure!(self.api_version == API_VERSION, "unsupported plugin API version");
-        let allowed = ["playback_control", "storage"];
+        let allowed = ["playback_control", "storage", "obs_overlay"];
         let mut seen = std::collections::HashSet::new();
         anyhow::ensure!(self.permissions.len() <= allowed.len() && self.permissions.iter().all(|p| allowed.contains(&p.as_str()) && seen.insert(p)),
             "unsupported or duplicate plugin permission");
@@ -216,6 +218,7 @@ struct Worker {
     report: Arc<Mutex<Report>>,
     control: Arc<Mutex<Option<Control>>>,
     host: host::Shared,
+    overlay: Option<overlay::Handle>,
     join: JoinHandle<()>,
     last: Option<Snapshot>,
     dropped: usize,
@@ -230,9 +233,20 @@ impl Worker {
         let (st, rp, ctl) = (stop.clone(), report.clone(), control.clone());
         let source = entry.source.clone();
         let allowed = entry.manifest.control();
-        let host = host::Shared::new(&entry.manifest, prefs);
+        let mut host = host::Shared::new(&entry.manifest, prefs);
+        let (bridge, overlay) = if entry.manifest.has("obs_overlay") {
+            let token = prefs.overlay_token.as_deref().ok_or_else(|| anyhow::anyhow!("missing overlay token"))?;
+            let config = overlay::Config::from_prefs(&entry.manifest, prefs);
+            let (bridge, handle) = overlay::Bridge::start(token, config, stop.clone())?;
+            host.set_overlay(handle.base().to_owned());
+            (Some(bridge), Some(handle))
+        } else {
+            (None, None)
+        };
         let services = host.clone();
         let join = thread::Builder::new().name(format!("lua-{}", entry.manifest.id)).spawn(move || {
+            // Dropping the guard stops the listener even if Lua fails to load or panics.
+            let _bridge = bridge;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 run(&source, allowed, &rx, st.clone(), rp.clone(), ctl, services)
                     .map_err(|e| e.to_string().chars().take(1200).collect::<String>())
@@ -245,7 +259,7 @@ impl Worker {
                 Err(_) => { r.phase = Phase::Failed; r.error = "Lua worker panicked".into(); }
             }
         })?;
-        Ok(Self { tx, stop, report, control, host, join, last: None, dropped: 0 })
+        Ok(Self { tx, stop, report, control, host, overlay, join, last: None, dropped: 0 })
     }
 
     fn alive(&self) -> bool {
@@ -362,6 +376,18 @@ impl Manager {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(Worker::alive))
     }
 
+    pub fn needs_overlay(&self) -> bool {
+        self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
+    }
+
+    pub fn publish_overlay(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyric: Option<&LyricLine>) {
+        for w in self.entries.iter().filter_map(|e| e.worker.as_ref()).filter(|w| w.accepting()) {
+            if let Some(overlay) = &w.overlay {
+                overlay.publish(snap, position_ms, speed, lyric);
+            }
+        }
+    }
+
     pub fn open_folder(&self) -> anyhow::Result<()> {
         fs::create_dir_all(&self.folder)?;
         crate::downloads::open_dir(&self.folder);
@@ -398,6 +424,24 @@ impl Manager {
                 Err(e) => self.errors.push(format!("{}: {e}", dir.file_name().to_string_lossy())),
             }
         }
+        Ok(())
+    }
+
+    pub fn install_obs_overlays(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.has_workers(), "stop all plugins first");
+        fs::create_dir_all(&self.folder)?;
+        let dir = self.folder.join("obs-overlays");
+        fs::create_dir(&dir).map_err(|e| anyhow::anyhow!("OBS Overlays folder: {e} (existing files were not overwritten)"))?;
+        let saved = (|| -> std::io::Result<()> {
+            fs::write(dir.join("manifest.json"), include_str!("../examples/plugins/obs-overlays/manifest.json"))?;
+            fs::write(dir.join("main.lua"), include_str!("../examples/plugins/obs-overlays/main.lua"))?;
+            Ok(())
+        })();
+        if let Err(e) = saved {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(e.into());
+        }
+        self.refresh();
         Ok(())
     }
 
@@ -455,6 +499,9 @@ impl Manager {
         anyhow::ensure!(!entry.worker.as_ref().is_some_and(Worker::alive), "plugin is already running or stopping");
         let prefs = self.prefs.entry(id.to_owned()).or_default();
         if prefs.approval.as_deref().is_some_and(|a| a != entry.fingerprint.as_str()) { prefs.approval = None; }
+        if entry.manifest.has("obs_overlay") && !prefs.overlay_token.as_deref().is_some_and(overlay::valid_token) {
+            prefs.overlay_token = Some(uuid::Uuid::new_v4().simple().to_string());
+        }
         entry.worker = Some(Worker::start(entry, prefs)?);
         if active == 0 {
             self.downloads_seen = crate::downloads::saves();
