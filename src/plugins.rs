@@ -2,6 +2,10 @@
 //! until the listener explicitly enables a reviewed script. This is a restricted
 //! in-process interpreter for trusted scripts, NOT a hostile-code security boundary.
 
+mod host;
+pub use host::{Setting, SettingKind};
+
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -11,9 +15,11 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use mlua::{ChunkMode, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const API_VERSION: u32 = 1;
+const API_REVISION: u32 = 2;
 const MAX_PLUGINS: usize = 32;
 const MAX_ACTIVE: usize = 8;
 const MAX_SOURCE: usize = 128 * 1024;
@@ -33,6 +39,8 @@ struct Manifest {
     description: String,
     #[serde(default)]
     permissions: Vec<String>,
+    #[serde(default)]
+    settings: Vec<Setting>,
 }
 
 impl Manifest {
@@ -44,13 +52,20 @@ impl Manifest {
         anyhow::ensure!(!self.version.trim().is_empty() && self.version.len() <= 32, "invalid plugin version");
         anyhow::ensure!(self.description.len() <= 512, "plugin description too long");
         anyhow::ensure!(self.api_version == API_VERSION, "unsupported plugin API version");
-        anyhow::ensure!(self.permissions.len() <= 1 && self.permissions.iter().all(|p| p == "playback_control"),
+        let allowed = ["playback_control", "storage"];
+        let mut seen = std::collections::HashSet::new();
+        anyhow::ensure!(self.permissions.len() <= allowed.len() && self.permissions.iter().all(|p| allowed.contains(&p.as_str()) && seen.insert(p)),
             "unsupported or duplicate plugin permission");
+        host::validate_settings(&self.settings)?;
         Ok(())
     }
 
     fn control(&self) -> bool {
-        self.permissions.iter().any(|p| p == "playback_control")
+        self.has("playback_control")
+    }
+
+    fn has(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|p| p == permission)
     }
 }
 
@@ -67,6 +82,7 @@ fn read_limited(path: &Path, limit: usize) -> anyhow::Result<Vec<u8>> {
 struct Entry {
     manifest: Manifest,
     source: Arc<str>,
+    fingerprint: String,
     worker: Option<Worker>,
 }
 
@@ -74,25 +90,33 @@ impl Entry {
     fn load(path: &Path) -> anyhow::Result<Self> {
         anyhow::ensure!(fs::symlink_metadata(path)?.file_type().is_dir(), "expected a regular plugin directory");
         let folder = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| anyhow::anyhow!("invalid folder name"))?;
-        let manifest: Manifest = serde_json::from_slice(&read_limited(&path.join("manifest.json"), MAX_MANIFEST)?)?;
+        let manifest_bytes = read_limited(&path.join("manifest.json"), MAX_MANIFEST)?;
+        let manifest: Manifest = serde_json::from_slice(&manifest_bytes)?;
         manifest.validate(folder)?;
         let source = String::from_utf8(read_limited(&path.join("main.lua"), MAX_SOURCE)?)?;
         anyhow::ensure!(!source.trim().is_empty(), "empty plugin source");
-        Ok(Self { manifest, source: source.into(), worker: None })
+        let mut hash = Sha256::new();
+        hash.update(&manifest_bytes);
+        hash.update([0]);
+        hash.update(source.as_bytes());
+        let fingerprint = format!("{:x}", hash.finalize());
+        Ok(Self { manifest, source: source.into(), fingerprint, worker: None })
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TrackInfo {
     id: String,
     title: String,
     artist: String,
     album: Option<String>,
+    duration_ms: Option<u64>,
+    cover_url: Option<String>,
 }
 
 impl TrackInfo {
     pub fn from_track(t: &crate::model::Track) -> Self {
-        Self { id: t.id.clone(), title: t.title.clone(), artist: t.artist_line(), album: t.album.as_ref().map(|a| a.name.clone()) }
+        Self { id: t.id.clone(), title: t.title.clone(), artist: t.artist_line(), album: t.album.as_ref().map(|a| a.name.clone()), duration_ms: t.duration.map(|d| u64::from(d) * 1000), cover_url: crate::backend::art_url(t) }
     }
 
     fn table(&self, lua: &Lua) -> mlua::Result<Table> {
@@ -101,11 +125,13 @@ impl TrackInfo {
         t.raw_set("title", self.title.as_str())?;
         t.raw_set("artist", self.artist.as_str())?;
         t.raw_set("album", self.album.as_deref())?;
+        t.raw_set("duration_ms", self.duration_ms)?;
+        t.raw_set("cover_url", self.cover_url.as_deref())?;
         Ok(t)
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
     pub track: Option<TrackInfo>,
     pub state: &'static str,
@@ -154,6 +180,15 @@ struct Report {
     phase: Phase,
     last_log: String,
     error: String,
+    history: VecDeque<String>,
+    copies: BTreeMap<String, String>,
+}
+
+impl Report {
+    fn note(&mut self, message: String) {
+        if self.history.len() == 32 { self.history.pop_front(); }
+        self.history.push_back(message.chars().take(512).collect());
+    }
 }
 
 pub struct Row {
@@ -168,6 +203,11 @@ pub struct Row {
     pub last_log: String,
     pub error: String,
     pub dropped: usize,
+    pub permissions: Vec<String>,
+    pub remembered: bool,
+    pub settings: Vec<(Setting, String)>,
+    pub history: Vec<String>,
+    pub copies: Vec<(String, String)>,
 }
 
 struct Worker {
@@ -175,13 +215,14 @@ struct Worker {
     stop: Arc<AtomicBool>,
     report: Arc<Mutex<Report>>,
     control: Arc<Mutex<Option<Control>>>,
+    host: host::Shared,
     join: JoinHandle<()>,
     last: Option<Snapshot>,
     dropped: usize,
 }
 
 impl Worker {
-    fn start(entry: &Entry) -> anyhow::Result<Self> {
+    fn start(entry: &Entry, prefs: &host::PluginPrefs) -> anyhow::Result<Self> {
         let (tx, rx) = bounded(EVENT_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
         let report = Arc::new(Mutex::new(Report { phase: Phase::Starting, ..Default::default() }));
@@ -189,9 +230,11 @@ impl Worker {
         let (st, rp, ctl) = (stop.clone(), report.clone(), control.clone());
         let source = entry.source.clone();
         let allowed = entry.manifest.control();
+        let host = host::Shared::new(&entry.manifest, prefs);
+        let services = host.clone();
         let join = thread::Builder::new().name(format!("lua-{}", entry.manifest.id)).spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(&source, allowed, &rx, st.clone(), rp.clone(), ctl)
+                run(&source, allowed, &rx, st.clone(), rp.clone(), ctl, services)
                     .map_err(|e| e.to_string().chars().take(1200).collect::<String>())
             }));
             let mut r = rp.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,7 +245,7 @@ impl Worker {
                 Err(_) => { r.phase = Phase::Failed; r.error = "Lua worker panicked".into(); }
             }
         })?;
-        Ok(Self { tx, stop, report, control, join, last: None, dropped: 0 })
+        Ok(Self { tx, stop, report, control, host, join, last: None, dropped: 0 })
     }
 
     fn alive(&self) -> bool {
@@ -249,11 +292,58 @@ pub struct Manager {
     errors: Vec<String>,
     next_poll: Option<Instant>,
     downloads_seen: usize,
+    prefs: BTreeMap<String, host::PluginPrefs>,
 }
 
 impl Manager {
-    pub fn new(data: &Path) -> Self {
-        Self { folder: data.join("plugins"), scanned: false, entries: Vec::new(), errors: Vec::new(), next_poll: None, downloads_seen: 0 }
+    pub fn new(data: &Path, saved: &str) -> Self {
+        let prefs: BTreeMap<String, host::PluginPrefs> = serde_json::from_str(saved).unwrap_or_default();
+        let mut manager = Self { folder: data.join("plugins"), scanned: false, entries: Vec::new(), errors: Vec::new(), next_poll: None, downloads_seen: 0, prefs };
+        if std::env::var_os("YTM_SMOKE").is_none() && manager.prefs.values().any(|p| p.approval.is_some()) {
+            manager.refresh();
+            let ids: Vec<_> = manager.entries.iter().filter(|e| manager.prefs.get(&e.manifest.id).and_then(|p| p.approval.as_deref()) == Some(e.fingerprint.as_str())).map(|e| e.manifest.id.clone()).collect();
+            for id in ids {
+                if let Err(e) = manager.enable(&id) { manager.errors.push(format!("{id}: {e}")); }
+            }
+        }
+        manager
+    }
+
+    fn save_worker_state(&mut self) {
+        for e in &self.entries {
+            if let Some(w) = &e.worker {
+                if let Some(values) = w.host.stored() {
+                    self.prefs.entry(e.manifest.id.clone()).or_default().storage = values;
+                }
+                if w.report.try_lock().is_ok_and(|r| r.phase == Phase::Failed) {
+                    self.prefs.entry(e.manifest.id.clone()).or_default().approval = None;
+                }
+            }
+        }
+    }
+
+    pub fn prefs_json(&mut self) -> String {
+        self.save_worker_state();
+        serde_json::to_string(&self.prefs).unwrap_or_default()
+    }
+
+    pub fn remember(&mut self, id: &str, enabled: bool) {
+        if let Some(entry) = self.entries.iter().find(|e| e.manifest.id == id) {
+            let pref = self.prefs.entry(id.to_owned()).or_default();
+            if enabled && entry.worker.as_ref().is_some_and(Worker::accepting) {
+                pref.approval = Some(entry.fingerprint.clone());
+            } else {
+                pref.approval = None;
+            }
+        }
+    }
+
+    pub fn set_setting(&mut self, id: &str, key: &str, value: String) {
+        if let Some(entry) = self.entries.iter().find(|e| e.manifest.id == id && !e.worker.as_ref().is_some_and(Worker::alive))
+            && entry.manifest.settings.iter().any(|s| s.key == key && s.accepts(&value))
+        {
+            self.prefs.entry(id.to_owned()).or_default().settings.insert(key.to_owned(), value);
+        }
     }
 
     pub fn folder(&self) -> &Path { &self.folder }
@@ -282,6 +372,7 @@ impl Manager {
         if self.has_workers() {
             return;
         }
+        self.save_worker_state();
         self.scanned = true;
         self.entries.clear();
         self.errors.clear();
@@ -347,16 +438,24 @@ impl Manager {
                 last_log: report.last_log,
                 error: report.error,
                 dropped: w.map_or(0, |w| w.dropped),
+                permissions: e.manifest.permissions.clone(),
+                remembered: self.prefs.get(&e.manifest.id).and_then(|p| p.approval.as_deref()) == Some(e.fingerprint.as_str()),
+                settings: e.manifest.settings.iter().map(|s| (s.clone(), self.prefs.get(&e.manifest.id).map_or_else(|| s.default.clone(), |p| p.value(s)))).collect(),
+                history: report.history.into_iter().collect(),
+                copies: report.copies.into_iter().collect(),
             }
         }).collect()
     }
 
     pub fn enable(&mut self, id: &str) -> anyhow::Result<()> {
+        self.save_worker_state();
         let active = self.entries.iter().filter(|e| e.worker.as_ref().is_some_and(Worker::alive)).count();
         anyhow::ensure!(active < MAX_ACTIVE, "at most {MAX_ACTIVE} plugins can be enabled at once");
         let entry = self.entries.iter_mut().find(|e| e.manifest.id == id).ok_or_else(|| anyhow::anyhow!("plugin not found"))?;
         anyhow::ensure!(!entry.worker.as_ref().is_some_and(Worker::alive), "plugin is already running or stopping");
-        entry.worker = Some(Worker::start(entry)?);
+        let prefs = self.prefs.entry(id.to_owned()).or_default();
+        if prefs.approval.as_deref().is_some_and(|a| a != entry.fingerprint.as_str()) { prefs.approval = None; }
+        entry.worker = Some(Worker::start(entry, prefs)?);
         if active == 0 {
             self.downloads_seen = crate::downloads::saves();
             self.next_poll = None;
@@ -364,7 +463,8 @@ impl Manager {
         Ok(())
     }
 
-    pub fn disable(&self, id: &str) {
+    pub fn disable(&mut self, id: &str) {
+        self.remember(id, false);
         if let Some(w) = self.entries.iter().find(|e| e.manifest.id == id).and_then(|e| e.worker.as_ref()) {
             w.stop();
         }
@@ -416,7 +516,12 @@ struct Vm {
 }
 
 impl Vm {
+    #[cfg(test)]
     fn new(allowed: bool, stop: Arc<AtomicBool>, report: Arc<Mutex<Report>>) -> mlua::Result<Self> {
+        Self::with_host(allowed, stop, report, host::Shared::test())
+    }
+
+    fn with_host(allowed: bool, stop: Arc<AtomicBool>, report: Arc<Mutex<Report>>, services: host::Shared) -> mlua::Result<Self> {
         let lua = Lua::new_with(StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8, LuaOptions::default())?;
         lua.set_memory_limit(LUA_MEMORY)?;
         let globals = lua.globals();
@@ -434,9 +539,12 @@ impl Vm {
         }
         let host = lua.create_table()?;
         host.raw_set("api_version", API_VERSION)?;
+        host.raw_set("api_revision", API_REVISION)?;
+        services.register(&lua, &host, report.clone())?;
         host.raw_set("log", lua.create_function(move |_, message: String| {
             let mut r = report.lock().unwrap_or_else(|e| e.into_inner());
             r.last_log = message.chars().take(512).collect();
+            r.note(format!("log: {message}"));
             Ok(())
         })?)?;
         let manual = Arc::new(AtomicBool::new(false));
@@ -492,6 +600,13 @@ impl Vm {
         }
     }
 
+    fn emit(&self, name: &str, data: impl Serialize) -> mlua::Result<()> {
+        if matches!(self.lua.globals().raw_get::<Value>("on_event")?, Value::Nil) { return Ok(()); }
+        let json = serde_json::to_string(&serde_json::json!({"event": name, "data": data})).map_err(mlua::Error::external)?;
+        if json.len() > 64 * 1024 { return Err(mlua::Error::RuntimeError("event payload too large".into())); }
+        self.call("on_event", (name, json), false)
+    }
+
     fn action(&self, snap: Option<&Snapshot>) -> mlua::Result<Option<Control>> {
         let data = snap.map(|s| s.table(&self.lua)).transpose()?;
         self.manual.store(true, Ordering::Relaxed);
@@ -503,10 +618,12 @@ impl Vm {
     }
 }
 
-fn run(source: &str, allowed: bool, rx: &Receiver<Event>, stop: Arc<AtomicBool>, report: Arc<Mutex<Report>>, control: Arc<Mutex<Option<Control>>>) -> mlua::Result<()> {
-    let vm = Vm::new(allowed, stop.clone(), report.clone())?;
+fn run(source: &str, allowed: bool, rx: &Receiver<Event>, stop: Arc<AtomicBool>, report: Arc<Mutex<Report>>, control: Arc<Mutex<Option<Control>>>, services: host::Shared) -> mlua::Result<()> {
+    let vm = Vm::with_host(allowed, stop.clone(), report.clone(), services)?;
+    let note = |event: &str| report.lock().unwrap_or_else(|e| e.into_inner()).note(event.to_owned());
     vm.load(source)?;
     vm.call("on_load", (), false)?;
+    note("plugin.loaded");
     report.lock().unwrap_or_else(|e| e.into_inner()).phase = Phase::Running;
     let mut previous: Option<Snapshot> = None;
     while !stop.load(Ordering::Relaxed) {
@@ -521,16 +638,26 @@ fn run(source: &str, allowed: bool, rx: &Receiver<Event>, stop: Arc<AtomicBool>,
         match event {
             Event::Snapshot(snap) => {
                 if previous.as_ref().is_none_or(|p| p.track != snap.track) {
+                    note("track.changed");
                     vm.call("on_track_changed", snap.track.as_ref().map(|t| t.table(&vm.lua)).transpose()?, false)?;
+                    vm.emit("track.changed", &snap.track)?;
                 }
                 if previous.as_ref().is_none_or(|p| p.state != snap.state) {
+                    note("playback.state_changed");
                     vm.call("on_playback_state_changed", (snap.state, snap.table(&vm.lua)?), false)?;
+                    vm.emit("playback.state_changed", &snap)?;
                 }
                 vm.call("on_tick", snap.table(&vm.lua)?, false)?;
+                vm.emit("player.snapshot", &snap)?;
                 previous = Some(snap);
             }
-            Event::Download(track) => vm.call("on_download_finished", track.table(&vm.lua)?, false)?,
+            Event::Download(track) => {
+                note("download.finished");
+                vm.call("on_download_finished", track.table(&vm.lua)?, false)?;
+                vm.emit("download.finished", &track)?;
+            }
             Event::Action => {
+                note("plugin.action");
                 if let Some(cmd) = vm.action(previous.as_ref())? {
                     let mut slot = control.lock().unwrap_or_else(|e| e.into_inner());
                     if slot.is_none() {
@@ -541,6 +668,7 @@ fn run(source: &str, allowed: bool, rx: &Receiver<Event>, stop: Arc<AtomicBool>,
         }
     }
     vm.call("on_unload", (), true)?;
+    note("plugin.unloaded");
     Ok(())
 }
 
@@ -596,11 +724,18 @@ mod tests {
     }
 
     #[test]
+    fn structured_event_preserves_callback_compatibility() {
+        let v = vm(false);
+        v.load("function on_event(kind, json) assert(kind == 'track.changed'); assert(json == '{\"data\":{\"title\":\"Song\"},\"event\":\"track.changed\"}') end").unwrap();
+        v.emit("track.changed", serde_json::json!({"title": "Song"})).unwrap();
+    }
+
+    #[test]
     fn example_loads_and_reports_track() {
         let v = vm(false);
         v.load(include_str!("../examples/plugins/now-playing-example/main.lua")).unwrap();
         v.call("on_load", (), false).unwrap();
-        let t = TrackInfo { id: "test".into(), title: "Song".into(), artist: "Artist".into(), album: None };
+        let t = TrackInfo { id: "test".into(), title: "Song".into(), artist: "Artist".into(), album: None, duration_ms: None, cover_url: None };
         v.call("on_track_changed", t.table(&v.lua).unwrap(), false).unwrap();
         v.call("on_playback_state_changed", ("playing", Value::Nil), false).unwrap();
         v.action(None).unwrap();

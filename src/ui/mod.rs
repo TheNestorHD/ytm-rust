@@ -1084,7 +1084,7 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
-        let plugins = crate::plugins::Manager::new(backend.data_dir());
+        let plugins = crate::plugins::Manager::new(backend.data_dir(), &get("lua_plugin_prefs").unwrap_or_default());
         let mut app = Self {
             backend,
             audio,
@@ -2612,6 +2612,7 @@ impl eframe::App for App {
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
+        storage.set_string("lua_plugin_prefs", self.plugins.prefs_json());
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());

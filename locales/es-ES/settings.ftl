@@ -486,7 +486,7 @@ settings-counting-downloads = Contando descargas…
 
 # Extensiones Lua locales opcionales.
 settings-lua-plugins = Plugins
-settings-lua-note = Extensiones experimentales en Lua 5.4. Activa solo scripts de confianza. Los plugins empiezan desactivados en cada inicio; actívalos para esta sesión tras revisar sus permisos. La API v1 no ofrece acceso a archivos, red ni sistema.
+settings-lua-note = Extensiones experimentales en Lua. Activa solo scripts de confianza. El inicio automático opcional solo se aplica al código aprobado. Sin acceso arbitrario a archivos ni red.
 settings-lua-folder = Carpeta de plugins
 settings-lua-open = Abrir carpeta
 settings-lua-refresh = Actualizar plugins
@@ -510,3 +510,10 @@ settings-lua-action = Ejecutar acción
 
 settings-lua-manage = Administrar plugins
 settings-lua-configure = Configurar
+
+settings-lua-permissions = Permisos
+settings-lua-autostart = Iniciar automáticamente
+settings-lua-autostart-desc = Recordar esta versión aprobada. Desactivar revoca el permiso; los scripts modificados deben activarse de nuevo.
+settings-lua-copy = Copiar
+settings-lua-events = Eventos recientes
+settings-lua-settings-note = Detén el plugin para editar. Los cambios se aplican al activarlo de nuevo.

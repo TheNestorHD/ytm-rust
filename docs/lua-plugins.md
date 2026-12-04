@@ -104,3 +104,13 @@ lockfile or Windows build before this step.
 Run cargo test plugins::tests and verify both disabled and enabled RAM/CPU. Test
 plugin enable/disable, errors, infinite loops, the example, playlist downloads,
 the manual command permission, and ordinary playback/video/MP3 regression cases.
+
+## API v1, revision 2
+
+Settings now lists a separate page per installed plugin under Plugins; Manage plugins scans and installs the example. Existing v1 callbacks are unchanged. Optional on_event(kind, json) receives a structured JSON envelope with event and data fields for track.changed, playback.state_changed, player.snapshot and download.finished. Track tables also expose duration_ms and cover_url when known. Each plugin page shows a bounded history of 32 event/log messages. These are best-effort state observations, not a lossless event bus.
+
+Manifest settings: optional array of up to 12 objects with key, label, kind (text, boolean or choice), default (string), and choices (array of strings for choice). Settings are edited while stopped. ytm.get_setting(key) reads the selected value when enabled. ytm.storage_get(key) and ytm.storage_set(key, value_or_nil) require storage permission. They use bounded per-plugin key/value data (32 KiB, 32 keys, 2048 bytes per value) saved with the app settings on normal saves, not a secret store or arbitrary filesystem. ytm.copy_button(label, value) registers a button that copies only on a user click, up to eight buttons, 64 KiB each. It can be used for a Streamer.bot import string. Never store or expose credentials.
+
+Start automatically is explicit opt-in after enabling. Approval is tied to SHA-256 of the manifest and exact main.lua source. Changing either requires approval again; disabling revokes autostart. A plugin error disables that worker; its approval is cleared when preferences are saved. No new dependencies.
+
+The native Stream Deck WebSocket remains unchanged: ws://127.0.0.1:26540. Upstream issue #606 proposes queue window and play-by-index/id. Do not duplicate that work in this branch. The socket refuses browser Origin headers; browser overlays will require a separate opt-in, restricted read-only bridge in a future step. No HTTP server, outbound HTTP, LAN control, search, lyrics or Streamer.bot import package is implemented by this revision.

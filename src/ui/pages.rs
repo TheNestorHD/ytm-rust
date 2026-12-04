@@ -3595,6 +3595,7 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
             };
             let permission = if row.control { tr!("settings-lua-control") } else { tr!("settings-lua-readonly") };
             let mut desc = format!("{} · {} · {}\n{}", row.version, phase, permission, row.description);
+            if !row.permissions.is_empty() { desc.push_str(&format!("\n{}: {}", tr!("settings-lua-permissions"), row.permissions.join(", "))); }
             if !row.last_log.is_empty() {
                 desc.push_str(&format!("\n{}: {}", tr!("settings-lua-log"), row.last_log));
             }
@@ -3626,6 +3627,60 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
                     });
                 }
             });
+            divider(ui);
+            setting_row(ui, tr!("settings-lua-autostart"), Some(tr!("settings-lua-autostart-desc")), |ui| {
+                let mut on = row.remembered;
+                ui.add_enabled_ui(row.phase == Phase::Running || on, |ui| {
+                    if ui.checkbox(&mut on, "").changed() { app.plugins.remember(&row.id, on); }
+                });
+            });
+            for (setting, stored) in &row.settings {
+                divider(ui);
+                setting_row(ui, &setting.label, Some(tr!("settings-lua-settings-note")), |ui| {
+                    ui.add_enabled_ui(row.can_start, |ui| {
+                        let mut value = stored.clone();
+                        match setting.kind {
+                            crate::plugins::SettingKind::Text => {
+                                if ui.add(egui::TextEdit::singleline(&mut value).char_limit(512)).changed() {
+                                    app.plugins.set_setting(&row.id, &setting.key, value);
+                                }
+                            }
+                            crate::plugins::SettingKind::Boolean => {
+                                let mut on = value == "true";
+                                if ui.checkbox(&mut on, "").changed() {
+                                    app.plugins.set_setting(&row.id, &setting.key, on.to_string());
+                                }
+                            }
+                            crate::plugins::SettingKind::Choice => {
+                                let btn = dropdown_button(ui, &value, 160.0, &setting.label);
+                                widgets::menu_popup(&btn).show(|ui| {
+                                    widgets::menu_body(ui, 160.0);
+                                    for choice in &setting.choices {
+                                        if option_row(ui, choice, choice == &value).clicked() {
+                                            app.plugins.set_setting(&row.id, &setting.key, choice.clone());
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    });
+                });
+            }
+            if !filtering() {
+                if row.phase == Phase::Running {
+                    for (name, value) in &row.copies {
+                        if ui.button(format!("{}: {}", tr!("settings-lua-copy"), name)).clicked() {
+                            ui.ctx().copy_text(value.clone());
+                        }
+                    }
+                }
+                if !row.history.is_empty() {
+                    ui.collapsing(tr!("settings-lua-events"), |ui| {
+                        for event in &row.history { ui.label(event); }
+                    });
+                }
+            }
         });
     });
 }

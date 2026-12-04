@@ -595,7 +595,7 @@ settings-counting-downloads = Counting downloads…
 
 # Optional local Lua extensions.
 settings-lua-plugins = Plugins
-settings-lua-note = Experimental Lua 5.4 extensions. Only enable scripts you trust. Plugins start disabled at every launch; enable them for this session after reviewing their permissions. No file, network or system access in API v1.
+settings-lua-note = Experimental Lua extensions. Only enable trusted scripts. Optional autostart applies only to the exact approved code. No arbitrary file or network access.
 settings-lua-folder = Plugins folder
 settings-lua-open = Open folder
 settings-lua-refresh = Refresh plugins
@@ -619,3 +619,10 @@ settings-lua-action = Run action
 
 settings-lua-manage = Manage plugins
 settings-lua-configure = Configure
+
+settings-lua-permissions = Permissions
+settings-lua-autostart = Start automatically
+settings-lua-autostart-desc = Remember this exact approved version. Disable to revoke approval; modified scripts must be enabled again.
+settings-lua-copy = Copy
+settings-lua-events = Recent events
+settings-lua-settings-note = Stop the plugin to edit. Changes apply when enabled again.
