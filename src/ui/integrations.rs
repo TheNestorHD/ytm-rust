@@ -229,13 +229,8 @@ impl App {
             let lyric = self.lyrics.as_ref().and_then(|(id, set)| {
                 if self.playing_id() != Some(id.as_str()) { return None; }
                 let lyrics = set.get(self.lyric_prefs.choose(id, set)?)?;
+                if lyrics.sync == crate::lyrics::Sync::None { return None; }
                 let pos = position.as_secs_f64() - self.audio.status.lyric_latency().as_secs_f64();
-                if lyrics.sync == crate::lyrics::Sync::None {
-                    let duration = if snap.duration_ms > 0 { snap.duration_ms } else {
-                        self.playing_track().and_then(|t| t.duration).map_or(0, |d| u64::from(d) * 1000)
-                    };
-                    return Some(crate::plugins::LyricLine::from_plain(id, lyrics, (pos * 1000.0) as i32, duration));
-                }
                 let t = ((pos - self.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word)) * 1000.0) as i32;
                 Some(crate::plugins::LyricLine::from_lyrics(id, lyrics, t))
             });

@@ -67,7 +67,6 @@ impl Config {
 pub struct LyricLine {
     key: String,
     clock_ms: i32,
-    estimated: bool,
     lines: Vec<LyricCue>,
     credit: Option<LyricCredit>,
 }
@@ -122,51 +121,12 @@ impl LyricLine {
         }).collect();
         // Ordinary source names are deliberately not shown. Unison explicitly
         // requires source and contributor attribution, including their links.
-        Self { key: format!("{id}:{}", lyrics.provider.key()), clock_ms, estimated: false, lines, credit: Self::credit(lyrics) }
-    }
-
-    /// Plain text has no trustworthy timestamps. Pace the lines proportionally
-    /// to the track duration (weighted by text length), without claiming word sync.
-    /// If duration is still unknown, use a readable deterministic fallback pace.
-    pub fn from_plain(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, duration_ms: u64) -> Self {
-        let weighted: Vec<(usize, u64)> = lyrics.lines.iter().enumerate()
-            .filter(|(_, line)| !line.instrumental && !line.text.trim().is_empty())
-            .map(|(index, line)| {
-                let letters = line.text.chars().filter(|c| !c.is_whitespace()).take(120).count() as u64;
-                (index, 20 + letters)
-            }).collect();
-        let total_weight = weighted.iter().map(|(_, w)| *w).sum::<u64>().max(1);
-        let duration = duration_ms.min(i32::MAX as u64);
-        let mut cursor = 0u64;
-        let mut boundaries = Vec::with_capacity(weighted.len());
-        for (index, weight) in weighted {
-            let (start, end) = if duration > 0 {
-                let start = duration.saturating_mul(cursor) / total_weight;
-                cursor += weight;
-                (start, duration.saturating_mul(cursor) / total_weight)
-            } else {
-                let start = cursor;
-                cursor = cursor.saturating_add((1800 + weight * 65).clamp(2500, 8000));
-                (start, cursor)
-            };
-            boundaries.push((index, start.min(i32::MAX as u64) as i32, end.min(i32::MAX as u64) as i32));
-        }
-        let current = boundaries.iter().rposition(|(_, start, _)| *start <= clock_ms);
-        let from = current.map_or(0, |n| n.saturating_sub(1));
-        let lines = boundaries.into_iter().skip(from).take(5).map(|(index, start_ms, end_ms)| LyricCue {
-            index, start_ms, end_ms,
-            text: lyrics.lines[index].text.trim().chars().take(768).collect(),
-            parts: Vec::new(),
-        }).collect();
-        Self { key: format!("{id}:{}:estimated:{duration}", lyrics.provider.key()), clock_ms, estimated: true, lines, credit: Self::credit(lyrics) }
-    }
-
-    fn credit(lyrics: &crate::lyrics::Lyrics) -> Option<LyricCredit> {
-        lyrics.unison.as_ref().map(|u| LyricCredit {
+        let credit = lyrics.unison.as_ref().map(|u| LyricCredit {
             label: "Unison",
             url: u.song_url(),
             submitter: u.submitter.as_ref().map(|(name, key)| (name.clone(), crate::lyrics::UnisonCredit::submitter_url(key))),
-        })
+        });
+        Self { key: format!("{id}:{}", lyrics.provider.key()), clock_ms, lines, credit }
     }
 }
 
@@ -402,29 +362,6 @@ mod tests {
         assert!(window.credit.is_none());
         lyrics.unison = Some(crate::lyrics::UnisonCredit { video_id: "test".into(), submitter: Some(("Contributor".into(), "key".into())) });
         assert_eq!(LyricLine::from_lyrics("test", &lyrics, 6500).credit.unwrap().label, "Unison");
-    }
-
-    #[test]
-    fn untimed_lyrics_have_a_bounded_estimated_window() {
-        use crate::lyrics::{Line, Lyrics, Provider, Sync};
-        let lyrics = Lyrics {
-            lines: ["Short", "", "A longer line of text", "Last"].into_iter()
-                .map(|text| Line { text: text.into(), ..Default::default() }).collect(),
-            sync: Sync::None, provider: Provider::YoutubePlain, language: None, songwriters: vec![], unison: None,
-        };
-        let first = LyricLine::from_plain("test", &lyrics, 0, 12000);
-        assert!(first.estimated);
-        assert_eq!(first.lines.iter().map(|line| line.index).collect::<Vec<_>>(), vec![0, 2, 3]);
-        assert_eq!(first.lines[0].start_ms, 0);
-        assert_eq!(first.lines[0].end_ms, first.lines[1].start_ms);
-        assert!(first.lines[1].end_ms - first.lines[1].start_ms > first.lines[0].end_ms);
-        assert_eq!(first.lines[2].end_ms, 12000);
-        assert!(first.lines.iter().all(|line| line.parts.is_empty()));
-        let last = LyricLine::from_plain("test", &lyrics, 11999, 12000);
-        assert_eq!(last.lines.last().unwrap().index, 3);
-        let fallback = LyricLine::from_plain("test", &lyrics, 0, 0);
-        assert!(fallback.lines.iter().all(|line| line.end_ms > line.start_ms));
-        assert_ne!(fallback.key, first.key);
     }
 
     #[test]
