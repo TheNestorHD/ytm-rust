@@ -32,3 +32,7 @@ Build with `cargo build --release --locked`. Run `cargo test --locked plugins::o
 ## Smooth overlays update
 
 A bounded three-worker HTTP pool keeps idle browser connections from serially delaying every source. The browser retains its last good state for four seconds during transient fetch failures, does not reload unchanged cover art, and preloads new covers before replacing the old image. Progress and lyrics use local interpolation between server updates, reset on seeks or song changes, and freeze on pause/buffering. The lyric timeline includes at most five nearby lines, not the full song. No plugin reinstall or Lua changes are required; rebuild the app and refresh each existing Browser source once. Validate all four sources concurrently, particularly transitions during seeking, long instrumental gaps, pause/resume, loss of the local listener, repeated tracks and minimized/tray operation. The animations approximate the native player, not its theme-specific per-word effects exactly.
+
+## OBS lyric timing compensation
+
+The OBS lyric clock advances by 800 ms relative to the player's adjusted lyric clock, based on observed browser-source delay. This affects only the lyric window and highlighting, not the native lyrics, playback, or other overlays. The value is fixed for this revision and should be verified in OBS.
