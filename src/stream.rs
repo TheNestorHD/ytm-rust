@@ -140,6 +140,8 @@ pub struct Shared {
     /// A podcast feed's file (`Media::Feed`): MP3 mostly, which seeks by estimate,
     /// since an exact seek in MP3 reads every frame before the spot.
     pub feed: bool,
+    /// A local MP3 download, not a remote podcast feed.
+    mp3: bool,
     /// HLS: each segment's start (s). Its blocks are the segments.
     pub segments: Option<Arc<[f64]>>,
     /// Flips to true once the download task has stopped (complete, failed or cancelled).
@@ -200,6 +202,7 @@ impl Shared {
             loudness_db,
             opus,
             feed,
+            mp3: false,
             segments,
             done: tokio::sync::watch::Sender::new(false),
             changed: tokio::sync::Notify::new(),
@@ -211,11 +214,20 @@ impl Shared {
 
     /// A buffer that already holds the whole file (a downloaded song).
     pub fn from_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
+        Self::from_download_bytes(data, duration_ms, loudness_db, false)
+    }
+
+    pub fn from_mp3_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
+        Self::from_download_bytes(data, duration_ms, loudness_db, true)
+    }
+
+    fn from_download_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>, mp3: bool) -> Arc<Self> {
         let total = data.len() as u64;
         let data = Bytes::from(data);
         // A saved song is AAC in an .m4a, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
         let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
-        let shared = Self::new(total, duration_ms, loudness_db, opus, false);
+        let mut shared = Self::new(total, duration_ms, loudness_db, opus && !mp3, false);
+        Arc::get_mut(&mut shared).expect("new download buffer").mp3 = mp3;
         let n = shared.inner.lock().unwrap().blocks.len();
         let blocks: Vec<Option<Bytes>> = (0..n).map(|i| Some(data.slice(block_start(i) as usize..block_start(i + 1).min(total) as usize))).collect();
         {
@@ -866,6 +878,7 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
         return Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(StreamReader::new(shared), size, duration_ms)?)));
     }
     let feed = shared.feed;
+    let mp3 = shared.mp3;
     // A feed's file is probed for what it is: MP3, or AAC in an MP4 whose index may
     // follow the audio (only a seekable reader gets to it). Without a VBR header, an
     // MP3's length is guessed from its first frames, and gapless trimming would cut
@@ -875,9 +888,9 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
     // AAC priming silence and ~5-20 ms of trailing padding on YouTube's fragmented MP4s
     // (itag 140/141, including uploads and downloads). Read `elst` from `moov` so `Mp4Trim`
     // trims both ends to exact sample boundaries.
-    let elst = if feed { None } else { reader.block_at(0).ok().and_then(|b| parse_mp4_elst(&b)) };
-    let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed);
-    let builder = if feed { builder.with_coarse_seek(true).with_gapless(false) } else { builder.with_mime_type("audio/mp4").with_hint("m4a") };
+    let elst = if feed || mp3 { None } else { reader.block_at(0).ok().and_then(|b| parse_mp4_elst(&b)) };
+    let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed || mp3);
+    let builder = if mp3 { builder.with_mime_type("audio/mpeg").with_hint("mp3") } else if feed { builder.with_coarse_seek(true).with_gapless(false) } else { builder.with_mime_type("audio/mp4").with_hint("m4a") };
     let dec = builder.build()?;
     Ok(TrackDecoder::Aac(Mp4Trim::new(dec, elst)))
 }

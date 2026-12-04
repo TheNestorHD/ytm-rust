@@ -40,6 +40,7 @@ mod locale;
 mod lyrics;
 mod lyrics_cache;
 mod m4a;
+mod mp3;
 mod media;
 mod model;
 mod node;

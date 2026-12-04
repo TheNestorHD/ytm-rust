@@ -140,15 +140,33 @@ pub enum FileFormat {
     Aac,
     /// Opus in an .opus (Ogg): YouTube's best stream for most songs.
     Opus,
+    Mp3K128,
+    Mp3K192,
+    Mp3K256,
+    Mp3K320,
 }
 
 impl FileFormat {
-    pub const ALL: [Self; 2] = [Self::Aac, Self::Opus];
+    pub const ALL: [Self; 6] = [Self::Aac, Self::Opus, Self::Mp3K128, Self::Mp3K192, Self::Mp3K256, Self::Mp3K320];
+
+    pub fn mp3_bitrate(self) -> Option<u32> {
+        match self {
+            Self::Mp3K128 => Some(128),
+            Self::Mp3K192 => Some(192),
+            Self::Mp3K256 => Some(256),
+            Self::Mp3K320 => Some(320),
+            _ => None,
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Aac => "aac",
             Self::Opus => "opus",
+            Self::Mp3K128 => "mp3_128",
+            Self::Mp3K192 => "mp3_192",
+            Self::Mp3K256 => "mp3_256",
+            Self::Mp3K320 => "mp3_320",
         }
     }
 
@@ -819,6 +837,21 @@ fn is_opus(path: &Path) -> bool {
 }
 
 fn read_tags(path: &Path) -> anyhow::Result<FileTags> {
+    if path.extension().is_some_and(|e| e == "mp3") {
+        use lofty::tag::ItemKey;
+        let tag = crate::mp3::read_tag(path)?;
+        let text = |key| tag.get_string(key).map(str::to_owned);
+        let front = tag.get_picture_type(lofty::picture::PictureType::CoverFront);
+        return Ok(FileTags {
+            title: text(ItemKey::TrackTitle),
+            artists: tag.get_strings(ItemKey::TrackArtist).map(str::to_owned).collect(),
+            album: text(ItemKey::AlbumTitle),
+            track_nr: tag.get_string(ItemKey::TrackNumber).and_then(|n| n.split('/').next()?.parse().ok()),
+            explicit: tag.get_string(ItemKey::ParentalAdvisory) == Some("1"),
+            cover: front.or(tag.pictures().first()).map(|p| p.data().to_vec()),
+            lyrics: text(ItemKey::UnsyncLyrics),
+        });
+    }
     if is_opus(path) {
         use lofty::ogg::OggPictureStorage;
         let tag = opus_tags(path)?;
@@ -915,8 +948,8 @@ fn retag(video_id: &str) {
 
 /// Write the lyrics tag `video_id`'s file should have, when it has something else.
 fn tag_lyrics(audio: &Path, video_id: &str, set: &LyricsSet) {
-    // Only .m4a and .opus files are tagged (title, cover and all).
-    if !audio.extension().is_some_and(|e| e == "m4a" || e == "opus") {
+    // Only these formats carry the file lyrics tag.
+    if !audio.extension().is_some_and(|e| e == "m4a" || e == "opus" || e == "mp3") {
         return;
     }
     // What it should hold is worked out once it's this one's turn, so a write that waited
@@ -940,7 +973,20 @@ fn write_lyrics(audio: &Path, want: Option<&str>) -> anyhow::Result<()> {
     let ext = audio.extension().and_then(|e| e.to_str()).unwrap_or_default();
     let part = audio.with_extension(format!("{ext}.lyrics.part"));
     let written = (|| -> anyhow::Result<()> {
-        if is_opus(audio) {
+        if ext == "mp3" {
+            use lofty::prelude::*;
+            use lofty::tag::ItemKey;
+            let mut tag = crate::mp3::read_tag(audio)?;
+            if tag.get_string(ItemKey::UnsyncLyrics) == want {
+                return Ok(());
+            }
+            tag.remove_key(ItemKey::UnsyncLyrics);
+            if let Some(w) = want {
+                tag.insert_text(ItemKey::UnsyncLyrics, w.to_owned());
+            }
+            std::fs::copy(audio, &part)?;
+            tag.save_to_path(&part, lofty::config::WriteOptions::default())?;
+        } else if is_opus(audio) {
             use lofty::prelude::*;
             let mut tag = opus_tags(audio)?;
             if tag.get(LYRICS) == want {
@@ -990,12 +1036,22 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
     let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
     let data = std::fs::read(&file.path).ok()?;
     log::info!("{video_id}: playing the downloaded file");
-    Some(Shared::from_bytes(data, file.duration_ms, file.loudness_db))
+    Some(if file.path.extension().is_some_and(|e| e == "mp3") {
+        Shared::from_mp3_bytes(data, file.duration_ms, file.loudness_db)
+    } else {
+        Shared::from_bytes(data, file.duration_ms, file.loudness_db)
+    })
 }
 
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.
 /// Returns the file. `stands_for`: the music video `t` is the song version of.
+#[cfg(test)]
 pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
+    save_with_format(t, audio, duration_ms, loudness_db, cover, stands_for, list, format())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn save_with_format(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>, selected: FileFormat) -> anyhow::Result<PathBuf> {
     // One save at a time: two songs of the same name would otherwise both find it free,
     // and two lists of the same name the same folder.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1014,12 +1070,12 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     };
     std::fs::create_dir_all(&folder)?;
     // Opus comes as WebM, and is saved as Ogg, which other players and tag editors take.
+    let mp3 = selected.mp3_bitrate();
     let mp4 = audio.get(4..8) == Some(b"ftyp");
-    let ogg = match mp4 {
-        true => None,
-        false => crate::opus::webm_to_ogg(audio).inspect_err(|e| log::warn!("{}: kept as WebM, not Ogg: {e:#}", t.id)).ok(),
+    let ogg = if mp3.is_some() || mp4 { None } else {
+        crate::opus::webm_to_ogg(audio).inspect_err(|e| log::warn!("{}: kept as WebM, not Ogg: {e:#}", t.id)).ok()
     };
-    let ext = if mp4 { "m4a" } else if ogg.is_some() { "opus" } else { "webm" };
+    let ext = if mp3.is_some() { "mp3" } else if mp4 { "m4a" } else if ogg.is_some() { "opus" } else { "webm" };
     // A file already there for this song is replaced; another song's isn't.
     let mine = mine.map(|(p, _)| p);
     let stem = file_stem(t);
@@ -1029,10 +1085,14 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         path = folder.join(format!("{stem} ({n}).{ext}"));
         n += 1;
     }
-    let part = path.with_extension(format!("{ext}.part"));
+    let part = if mp3.is_some() {
+        path.with_extension(format!("mp3.{}.part", uuid::Uuid::new_v4()))
+    } else {
+        path.with_extension(format!("{ext}.part"))
+    };
     let audio = match ogg {
         Some(ogg) => ogg,
-        None if mp4 => crate::m4a::unfragment(audio).unwrap_or_else(|| {
+        None if mp4 && mp3.is_none() => crate::m4a::unfragment(audio).unwrap_or_else(|| {
             // YouTube's files say they're DASH segments ("dash" brand); as a file of its
             // own, call it audio, which some players and Explorer go by.
             let mut audio = audio.to_vec();
@@ -1046,18 +1106,31 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     };
     // A retag of the file this replaces doesn't land between.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    std::fs::write(&part, &audio)?;
-    let tagged = match ext {
-        "m4a" => tag(&part, t, cover),
-        "opus" => tag_opus(&part, t, cover),
-        _ => Ok(()),
-    };
-    if let Err(e) = tagged {
-        // Untagged audio still plays; keep it, as it was before a write cut short.
-        log::warn!("couldn't tag {}: {e:#}", path.display());
+    if let Some(kbps) = mp3 {
+        let result = (|| -> anyhow::Result<()> {
+            crate::mp3::encode(&audio, &part, kbps)?;
+            crate::mp3::tag(&part, t, cover)?;
+            std::fs::rename(&part, &path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        result?;
+    } else {
         std::fs::write(&part, &audio)?;
+        let tagged = match ext {
+            "m4a" => tag(&part, t, cover),
+            "opus" => tag_opus(&part, t, cover),
+            _ => Ok(()),
+        };
+        if let Err(e) = tagged {
+            // Untagged audio still plays; keep it, as it was before a write cut short.
+            log::warn!("couldn't tag {}: {e:#}", path.display());
+            std::fs::write(&part, &audio)?;
+        }
+        std::fs::rename(&part, &path)?;
     }
-    std::fs::rename(&part, &path)?;
     drop(_writing);
     {
         let mut st = STATE.write().unwrap();
@@ -1233,6 +1306,17 @@ fn tag_opus(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mp3_format_preferences_round_trip() {
+        for (format, bitrate) in [(FileFormat::Mp3K128, 128), (FileFormat::Mp3K192, 192), (FileFormat::Mp3K256, 256), (FileFormat::Mp3K320, 320)] {
+            assert_eq!(FileFormat::from_key(format.key()), format);
+            assert_eq!(format.mp3_bitrate(), Some(bitrate));
+        }
+        assert_eq!(FileFormat::Aac.mp3_bitrate(), None);
+        assert_eq!(FileFormat::Opus.mp3_bitrate(), None);
+        assert_eq!(FileFormat::from_key("unknown"), FileFormat::Aac);
+    }
     use crate::model::Link;
 
     #[test]

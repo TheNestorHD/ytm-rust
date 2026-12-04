@@ -2802,6 +2802,7 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         let label = |f: FileFormat| match f {
             FileFormat::Aac => tr!("settings-file-format-aac"),
             FileFormat::Opus => tr!("settings-file-format-opus"),
+            other => format!("MP3 ({} kbps)", other.mp3_bitrate().expect("MP3 format")),
         };
         let now = crate::downloads::format();
         setting_row(ui, tr!("settings-file-format"), Some(tr!("settings-file-format-desc")), |ui| {
@@ -2816,6 +2817,9 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        if now.mp3_bitrate().is_some() {
+            ui.label(tr!("settings-file-format-mp3-note"));
+        }
         if now == FileFormat::Opus {
             divider(ui);
             let label = |only: bool| if only { tr!("settings-no-opus-skip") } else { tr!("settings-no-opus-aac") };

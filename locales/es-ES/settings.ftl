@@ -354,6 +354,7 @@ settings-file-format = Formato de archivo
 settings-file-format-desc = Para las canciones que descargues a partir de ahora. AAC se reproduce casi en todas partes. Opus suena un poco mejor con el mismo tamaño, pero algunos reproductores y dispositivos no lo reproducen.
 settings-file-format-aac = AAC (.m4a)
 settings-file-format-opus = Opus (.opus)
+settings-file-format-mp3-note = MP3 necesita FFmpeg con libmp3lame en PATH, o su ejecutable indicado en YTM_FFMPEG. La conversión tiene pérdida; una tasa mayor no recupera la calidad original.
 settings-no-opus = Si una canción no tiene Opus
 settings-no-opus-desc = Algunas canciones solo están en AAC.
 settings-no-opus-aac = Guardarla en AAC

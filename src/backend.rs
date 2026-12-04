@@ -2778,8 +2778,9 @@ impl Backend {
         if let Some(path) = reuse_download(&t.id, for_video.clone()).await {
             return Ok((path, false));
         }
-        let opus = crate::downloads::format() == crate::downloads::FileFormat::Opus;
-        let (source, s) = self.resolve(&t.id, if opus { Want::Opus } else { Want::Aac }).await?;
+        let selected = crate::downloads::format();
+        let opus = selected == crate::downloads::FileFormat::Opus;
+        let (source, s) = self.resolve(&t.id, if opus || selected.mp3_bitrate().is_some() { Want::Opus } else { Want::Aac }).await?;
         log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
         anyhow::ensure!(!opus || s.opus || !crate::downloads::opus_only(), "this song has no Opus stream, and downloads are set to skip it");
         anyhow::ensure!(s.starts.is_none(), "downloads need the file stream");
@@ -2809,7 +2810,7 @@ impl Backend {
                 Err(e) => log::debug!("download {}: no play count: {e:#}", t.id),
             }
         }
-        let path = tokio::task::spawn_blocking(move || crate::downloads::save(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref())).await??;
+        let path = tokio::task::spawn_blocking(move || crate::downloads::save_with_format(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref(), selected)).await??;
         Ok((path, true))
     }
 
