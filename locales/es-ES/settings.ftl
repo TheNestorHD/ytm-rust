@@ -486,7 +486,7 @@ settings-counting-downloads = Contando descargas…
 
 # Extensiones Lua locales opcionales.
 settings-lua-plugins = Plugins
-settings-lua-note = Extensiones experimentales en Lua. Activa solo scripts de confianza. El inicio automático solo se aplica al código aprobado. Sin acceso arbitrario a archivos ni red; OBS y Remote Control requieren permisos explícitos.
+settings-lua-note = Extensiones experimentales en Lua. Activa solo scripts de confianza. El inicio automático solo se aplica al código aprobado. Sin acceso arbitrario a archivos ni red; las integraciones requieren permisos explícitos.
 settings-lua-folder = Carpeta de plugins
 settings-lua-open = Abrir carpeta
 settings-lua-refresh = Actualizar plugins
@@ -542,3 +542,14 @@ settings-lua-web-remote-no-devices = Todavía no hay dispositivos vinculados.
 settings-lua-web-remote-revoke = Desvincular
 settings-lua-web-remote-revoke-all = Desvincular todos
 settings-lua-web-remote-revoked = Autorización revocada.
+
+settings-lua-streamerbot = Streamer.bot Integration
+settings-lua-streamerbot-desc = Integra eventos y controles con el WebSocket local de Stream Deck. Incluye un paquete de acciones para Streamer.bot 1.0+.
+settings-lua-streamerbot-permission = Activa el WebSocket original de Stream Deck, solo en 127.0.0.1. No tiene autenticación; otros programas locales pueden enviar órdenes.
+settings-lua-streamerbot-url = Dirección WebSocket
+settings-lua-streamerbot-import = Acciones de Streamer.bot
+settings-lua-streamerbot-import-desc = Paquete experimental para Streamer.bot 1.0 o posterior. Importa las acciones y configura el cliente y sus disparadores una vez.
+settings-lua-streamerbot-copy-import = Copiar Import String
+settings-lua-streamerbot-copied = Copiado al portapapeles.
+settings-lua-streamerbot-setup = En Streamer.bot, crea un cliente WebSocket con esta dirección y reconexión automática. Asigna Message a [ytm-rs] Receive snapshot y Connection Closed a [ytm-rs] Disconnected. No envía mensajes al chat automáticamente.
+settings-lua-streamerbot-help = Ver instrucciones y variables

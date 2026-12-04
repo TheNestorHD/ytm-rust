@@ -165,7 +165,7 @@ impl App {
     /// Mirror playback to a Stream Deck plugin, and keep the socket open only while the
     /// setting is on. Cheap every frame: clients are told only when the snapshot changes.
     pub(super) fn sync_remote(&mut self, ctx: &egui::Context) {
-        if !self.remote_enabled {
+        if !(self.remote_enabled || self.plugins.needs_streamerbot()) {
             if self.remote.is_running() {
                 self.remote.stop();
             }

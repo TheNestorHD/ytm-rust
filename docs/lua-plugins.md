@@ -122,3 +122,7 @@ The opt-in `obs_overlay` permission adds `ytm.overlay_url(kind)` for four host-o
 The opt-in `web_remote` permission enables a native, bounded, token-authenticated HTTP listener and built-in browser remote. It is local-only by default; LAN requires explicit plugin configuration. Native QR pairing is drawn inside the settings page. No arbitrary Lua sockets are added. See [Remote Control](web-remote.md). The existing Stream Deck WebSocket and OBS transport remain separate and unchanged. Queue browsing is deferred.
 
 Remote Control completion: account-scoped playlist/favorite browsing and persistent browser authorizations (one-time QR and per-device revocation) are implemented; queue browsing and administration remain deferred until upstream #606. The first QR pairing after upgrading must be performed again. See [Remote Control](web-remote.md).
+
+## API v1 revision 5 (Streamer.bot branch)
+
+The `streamerbot` permission holds the existing loopback Stream Deck WebSocket active without a new transport. Plugin settings provide the URL and an experimental Streamer.bot 1.0+ action import package. Configure the native client and two triggers once; see [Streamer.bot](streamerbot.md). The original wire format, OBS, web remote and upstream queue are unchanged. No arbitrary Lua networking is added.

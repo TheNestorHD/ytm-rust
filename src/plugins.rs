@@ -5,6 +5,7 @@
 mod host;
 mod overlay;
 mod web_remote;
+pub mod streamerbot;
 pub use web_remote::{Command as WebCommand, Handle as WebRemoteHandle, Pairing as WebPairing, PlayerState as WebPlayerState};
 pub use host::{Setting, SettingKind};
 pub use overlay::{LYRIC_ADVANCE_MIN_MS, LYRIC_ADVANCE_MAX_MS, LYRIC_ADVANCE_STEP_MS};
@@ -23,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const API_VERSION: u32 = 1;
-const API_REVISION: u32 = 4;
+const API_REVISION: u32 = 5;
 const MAX_PLUGINS: usize = 32;
 const MAX_ACTIVE: usize = 8;
 const MAX_SOURCE: usize = 128 * 1024;
@@ -56,7 +57,7 @@ impl Manifest {
         anyhow::ensure!(!self.version.trim().is_empty() && self.version.len() <= 32, "invalid plugin version");
         anyhow::ensure!(self.description.len() <= 512, "plugin description too long");
         anyhow::ensure!(self.api_version == API_VERSION, "unsupported plugin API version");
-        let allowed = ["playback_control", "storage", "obs_overlay", "web_remote"];
+        let allowed = ["playback_control", "storage", "obs_overlay", "web_remote", "streamerbot"];
         let mut seen = std::collections::HashSet::new();
         anyhow::ensure!(self.permissions.len() <= allowed.len() && self.permissions.iter().all(|p| allowed.contains(&p.as_str()) && seen.insert(p)),
             "unsupported or duplicate plugin permission");
@@ -419,6 +420,13 @@ impl Manager {
         self.active_web_remote(id)?.revoke(device)
     }
 
+    /// A Streamer.bot plugin holds the very same native Stream Deck listener
+    /// active. The Connections toggle and this capability are independent users.
+    pub fn needs_streamerbot(&self) -> bool {
+        self.entries.iter().any(|e| e.manifest.has("streamerbot")
+            && e.worker.as_ref().is_some_and(Worker::accepting))
+    }
+
     pub fn needs_overlay(&self) -> bool {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
     }
@@ -471,6 +479,24 @@ impl Manager {
                 Err(e) => self.errors.push(format!("{}: {e}", dir.file_name().to_string_lossy())),
             }
         }
+        Ok(())
+    }
+
+    pub fn install_streamerbot(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.has_workers(), "stop all plugins first");
+        fs::create_dir_all(&self.folder)?;
+        let dir = self.folder.join("streamerbot");
+        fs::create_dir(&dir).map_err(|e| anyhow::anyhow!("Streamer.bot folder: {e} (existing files were not overwritten)"))?;
+        let saved = (|| -> std::io::Result<()> {
+            fs::write(dir.join("manifest.json"), include_str!("../examples/plugins/streamerbot/manifest.json"))?;
+            fs::write(dir.join("main.lua"), include_str!("../examples/plugins/streamerbot/main.lua"))?;
+            Ok(())
+        })();
+        if let Err(e) = saved {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(e.into());
+        }
+        self.refresh();
         Ok(())
     }
 

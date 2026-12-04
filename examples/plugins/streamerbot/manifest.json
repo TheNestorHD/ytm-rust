@@ -1,0 +1,11 @@
+{
+  "id": "streamerbot",
+  "name": "Streamer.bot Integration",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Shares the native Stream Deck WebSocket with Streamer.bot. The action package is available in plugin settings.",
+  "permissions": [
+    "streamerbot"
+  ],
+  "settings": []
+}

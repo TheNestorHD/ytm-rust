@@ -3577,6 +3577,15 @@ fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        divider(ui);
+        setting_row(ui, tr!("settings-lua-streamerbot"), Some(tr!("settings-lua-streamerbot-desc")), |ui| {
+            let installed = app.plugins.name("streamerbot").is_some();
+            ui.add_enabled_ui(!running && !installed, |ui| {
+                if pill(ui, if installed { tr!("settings-lua-installed") } else { tr!("settings-lua-install") }, None, false).clicked() {
+                    if let Err(e) = app.plugins.install_streamerbot() { app.toast(e.to_string()); }
+                }
+            });
+        });
         if !filtering() {
             if rows.is_empty() {
                 ui.label(tr!("settings-lua-empty"));
@@ -3616,6 +3625,9 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
             let permission = if row.control { tr!("settings-lua-control") } else { tr!("settings-lua-readonly") };
             let mut desc = format!("{} · {} · {}\n{}", row.version, phase, permission, row.description);
             if !row.permissions.is_empty() { desc.push_str(&format!("\n{}: {}", tr!("settings-lua-permissions"), row.permissions.join(", "))); }
+            if row.permissions.iter().any(|p| p == "streamerbot") {
+                desc.push_str(&format!("\n{}", tr!("settings-lua-streamerbot-permission")));
+            }
             if row.permissions.iter().any(|p| p == "web_remote") {
                 desc.push_str(&format!("\n{}", tr!("settings-lua-web-remote-permission")));
             }
@@ -3706,6 +3718,33 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
                         }
                     });
                 });
+            }
+            if row.permissions.iter().any(|p| p == "streamerbot") {
+                divider(ui);
+                setting_row(ui, tr!("settings-lua-streamerbot-url"), Some(crate::plugins::streamerbot::URL), |ui| {
+                    if pill(ui, tr!("settings-lua-copy"), None, false).clicked() {
+                        ui.ctx().copy_text(crate::plugins::streamerbot::URL.to_owned());
+                        app.toast(tr!("settings-lua-streamerbot-copied"));
+                    }
+                });
+                divider(ui);
+                setting_row(ui, tr!("settings-lua-streamerbot-import"), Some(tr!("settings-lua-streamerbot-import-desc")), |ui| {
+                    if pill(ui, tr!("settings-lua-streamerbot-copy-import"), None, false).clicked() {
+                        match crate::plugins::streamerbot::import_string() {
+                            Ok(code) => {
+                                ui.ctx().copy_text(code);
+                                app.toast(tr!("settings-lua-streamerbot-copied"));
+                            }
+                            Err(e) => app.toast(e.to_string()),
+                        }
+                    }
+                });
+                if !filtering() {
+                    ui.label(tr!("settings-lua-streamerbot-setup"));
+                    if ui.button(tr!("settings-lua-streamerbot-help")).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/TheNestorHD/ytm-rust/blob/experimental/streamerbot/docs/streamerbot.md"));
+                    }
+                }
             }
             if !filtering() {
                 if let Some(pairing) = &row.web_pairing {
