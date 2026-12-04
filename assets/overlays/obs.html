@@ -203,7 +203,7 @@ function apply(data){
 }
 function expire(){
   if(lastPoll&&performance.now()-lastPoll>GRACE_MS){
-    show(false);frame=null;mediaClock=null;lyricClock=null;timeline=null;trackKey="";clearLyrics();
+    lastPoll=0;show(false);frame=null;mediaClock=null;lyricClock=null;timeline=null;trackKey="";clearLyrics();
   }
 }
 function updateClock(now){

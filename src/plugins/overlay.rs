@@ -341,6 +341,30 @@ mod tests {
     }
 
     #[test]
+    fn lyric_window_previews_next_line_and_keeps_word_timing() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let lines = (0..10).map(|n| Line {
+            start: n * 2000,
+            dur: 1500,
+            text: format!("Line {n}"),
+            instrumental: n == 4,
+            parts: if n == 3 { vec![Part { start: 6000, dur: 1000, text: "Example".into(), bg: false }] } else { vec![] },
+            ..Default::default()
+        }).collect();
+        let mut lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::PortatoRich, language: None, songwriters: vec![], unison: None };
+        let first = LyricLine::from_lyrics("test", &lyrics, -500);
+        assert_eq!(first.lines[0].index, 0);
+        assert_eq!(first.clock_ms, -500);
+        let window = LyricLine::from_lyrics("test", &lyrics, 6500);
+        assert_eq!(window.lines.iter().map(|line| line.index).collect::<Vec<_>>(), vec![2, 3, 5, 6, 7]);
+        assert_eq!(window.lines[1].parts[0].start_ms, 6000);
+        assert_eq!(window.lines[1].end_ms, 7500);
+        assert!(window.credit.is_none());
+        lyrics.unison = Some(crate::lyrics::UnisonCredit { video_id: "test".into(), submitter: Some(("Contributor".into(), "key".into())) });
+        assert_eq!(LyricLine::from_lyrics("test", &lyrics, 6500).credit.unwrap().label, "Unison");
+    }
+
+    #[test]
     fn empty_state_is_valid_json() {
         let state: serde_json::Value = serde_json::from_str(EMPTY).unwrap();
         assert!(state["snapshot"]["track"].is_null());
