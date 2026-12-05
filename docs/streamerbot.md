@@ -30,7 +30,7 @@ Both event actions and [ytm-rs] Now playing populate:
 
 For a chat command such as !song, create your own command trigger and use the Now playing action with a following platform-specific Send Message sub-action. Check ytmConnected and ytmHasTrack first. The plugin does not automatically post to Kick, Twitch or YouTube.
 
-The control actions are Play / pause, Next, Previous, Volume up/down, Set volume (precede with Set Argument `ytmVolumePercent` integer 0–100), Toggle like, Like, Unlike, Toggle shuffle and Repeat cycle/off/all/one. They use the Streamer.bot native WebsocketSend method and the last validated client's index. The argument ytmCommandSent means the send call was made without an exception, not that playback changed.
+The control actions are Play / pause, Next, Previous, Volume up/down, Set volume (accepts `ytmVolumePercent` as an integer or numeric string, or the chat command's `rawInput`/`input0`, from 0 to 100; e.g. `!vol 50` after creating that command trigger), Toggle like, Like, Unlike, Toggle shuffle and Repeat cycle/off/all/one. They use the Streamer.bot native WebsocketSend method and the last validated client's index. The argument ytmCommandSent means the send call was made without an exception, not that playback changed.
 
 ## Validation
 
@@ -46,3 +46,7 @@ References:
 ## Repair existing actions without rebuilding ytm-rs
 
 On Windows, export only the ytm-rs action group in Streamer.bot, including its existing triggers and commands. Keep an original export file as a backup. Export to Clipboard, then from this repository run `powershell -NoProfile -File .\\tools\\Repair-StreamerBotExport.ps1 -StreamerBotDirectory 'D:\\Streamer.bot'` (substitute the actual folder). The script checks the three references, patches only the original ytm-rs C# sub-actions and writes the repaired import string to the clipboard. It never reads or edits Streamer.bot application data. Review the import preview, overwrite the matching ytm-rs actions only, and check that their trigger bindings remain correct. The import schema can differ across releases; if the repair refuses the input or the preview is unexpected, retain the original actions and use Find Refs + Save and Compile. This script has not been executed in the user's Windows environment.
+
+### Volume command (1.0.2)
+
+Bind [ytm-rs] Set volume to a command such as `!vol`. `!vol 50` sends 0.5, `!vol 0` mutes and `!vol 100` sets maximum volume. Empty, non-integer or out-of-range values are rejected. For action-to-action automation, explicitly set `ytmVolumePercent`; it takes precedence over chat input. No extra Set Argument step is required for chat commands. The action still reports `ytmCommandSent` rather than an execution acknowledgement.

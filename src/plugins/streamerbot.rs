@@ -89,7 +89,7 @@ fn package(references: &[String]) -> Value {
     ];
     for (n, (name, payload, volume)) in controls.into_iter().enumerate() {
         let description = if volume {
-            "Set ytmVolumePercent (0-100) with a preceding Set Argument sub-action."
+            "Accepts an integer from 0 to 100 from ytmVolumePercent, rawInput or input0 (for example !vol 50). No extra sub-action required for chat commands."
         } else { "Send an allowlisted command through the configured ytm-rs WebSocket client." };
         actions.push(action(n+3, name, description, &control(payload, volume), false, references));
     }
@@ -97,7 +97,7 @@ fn package(references: &[String]) -> Value {
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
             "author": "ytm-rs contributors",
-            "version": "1.0.1",
+            "version": "1.0.2",
             "description": "Experimental actions. Add a WebSocket client for ws://127.0.0.1:26540 and bind Message/Connection Closed as documented.",
             "autoRunAction": null,
             "minimumVersion": "1.0.0"

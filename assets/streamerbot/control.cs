@@ -12,11 +12,26 @@
         if (__NEEDS_VOLUME__)
         {
             int percent;
-            if (!CPH.TryGetArg("ytmVolumePercent", out percent) || percent < 0 || percent > 100)
+            string input;
+            // Explicit action arguments take precedence over the chat command.
+            bool valid = CPH.TryGetArg("ytmVolumePercent", out percent);
+            if (!valid)
             {
-                CPH.LogWarn("ytm-rs: set ytmVolumePercent to an integer from 0 to 100");
+                if (!CPH.TryGetArg("ytmVolumePercent", out input))
+                {
+                    if (!CPH.TryGetArg("rawInput", out input) || String.IsNullOrWhiteSpace(input))
+                        CPH.TryGetArg("input0", out input);
+                }
+                valid = Int32.TryParse(input == null ? "" : input.Trim(), out percent);
+            }
+            if (!valid || percent < 0 || percent > 100)
+            {
+                CPH.SetArgument("ytmVolumeError", "Expected an integer from 0 to 100");
+                CPH.LogWarn("ytm-rs: use !vol 50 (your configured command) or set ytmVolumePercent to an integer from 0 to 100");
                 return false;
             }
+            CPH.SetArgument("ytmVolumePercent", percent);
+            CPH.SetArgument("ytmVolumeError", "");
             payload = new JObject { ["cmd"] = "set_volume", ["value"] = percent / 100.0 }.ToString(Newtonsoft.Json.Formatting.None);
         }
         try
