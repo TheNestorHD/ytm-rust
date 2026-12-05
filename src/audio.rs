@@ -49,6 +49,8 @@ pub enum AudioCmd {
     /// current at `at`): following someone else's playback (listen together).
     SeekLive { pos: Duration, at: std::time::Instant },
     Volume(f32),
+    /// An external absolute volume request: glide from the current level, without blocking.
+    RampVolume(f32),
     /// The output device failed (unplugged, headphones disconnected): sent by the
     /// device's error callback so the audio thread reopens one.
     DeviceLost,
@@ -116,8 +118,9 @@ pub struct AudioStatus {
     started_gen: AtomicU64,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
     stream_ms: AtomicU64,
-    /// f32 bits
-    volume: AtomicU32,
+    /// Low 32 bits: slider value. High 32 bits: revision of direct volume changes.
+    /// An active remote glide may update only its own revision.
+    volume: AtomicU64,
     /// The app's own volume, kept aside while an AirPlay speaker's is on the slider: its
     /// f32 bits with bit 32 set, 0 when there's none (see `kept`).
     kept_volume: AtomicU64,
@@ -572,7 +575,7 @@ impl AudioHandle {
     }
 
     pub fn volume(&self) -> f32 {
-        f32::from_bits(self.status.volume.load(Ordering::Relaxed))
+        self.status.slider_volume()
     }
 
     /// How the network speakers picked are doing.
@@ -604,7 +607,7 @@ impl AudioHandle {
             let moved = |v: f32| if on { v.cbrt() } else { v.powi(3) };
             match self.status.kept() {
                 Some(v) => self.status.keep(Some(moved(v))),
-                None => self.status.volume.store(moved(self.volume()).to_bits(), Ordering::Relaxed),
+                None => self.status.set_slider_volume(moved(self.volume())),
             }
         }
         self.send(AudioCmd::Refresh);
@@ -642,8 +645,16 @@ impl AudioHandle {
     }
 
     pub fn set_volume(&self, v: f32) {
-        self.status.volume.store(v.to_bits(), Ordering::Relaxed);
+        self.status.set_slider_volume(v);
         self.send(AudioCmd::Volume(v));
+    }
+
+    /// Absolute remote commands use the existing audio thread, not a series of
+    /// WebSocket messages. Direct slider adjustments still take effect at once.
+    pub fn ramp_volume(&self, target: f32) {
+        if target.is_finite() {
+            self.send(AudioCmd::RampVolume(target.clamp(0.0, 1.0)));
+        }
     }
 
     /// Takes effect at once, gliding there. `no_clip` turns everything down by the
@@ -1723,10 +1734,66 @@ const DEVICE_CHECK: Duration = Duration::from_secs(1);
 /// audio playing to the OS (on Windows it keeps the computer from sleeping), even paused.
 const IDLE_CLOSE: Duration = Duration::from_secs(30);
 
+const REMOTE_VOLUME_GLIDE: Duration = Duration::from_secs(1);
+const LOCAL_VOLUME_TICK: Duration = Duration::from_millis(20);
+// Network receivers process volume controls themselves; keep updates less frequent.
+const SPEAKER_VOLUME_TICK: Duration = Duration::from_millis(100);
+
+impl AudioStatus {
+    fn slider_volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed) as u32)
+    }
+
+    fn set_slider_volume(&self, value: f32) {
+        // Advance the ownership revision even if the new level equals the old one.
+        // No waiting or locks in the UI, playback or render paths.
+        let _ = self.volume.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+            Some((((old >> 32).wrapping_add(1)) << 32) | u64::from(value.to_bits()))
+        });
+    }
+}
+
+struct VolumeGlide {
+    from: f32,
+    to: f32,
+    token: u64,
+    elapsed: Duration,
+    last: Instant,
+}
+
+impl VolumeGlide {
+    fn new(status: &AudioStatus, target: f32, now: Instant) -> Option<Self> {
+        let token = status.volume.load(Ordering::Relaxed);
+        let from = f32::from_bits(token as u32);
+        (from.is_finite() && target.is_finite() && from != target).then_some(Self {
+            from, to: target.clamp(0.0, 1.0), token, elapsed: Duration::ZERO, last: now,
+        })
+    }
+
+    /// Returns (new level, finished), or None if a local control took ownership.
+    /// A delayed audio thread never makes up a long missed interval in one big jump.
+    fn advance(&mut self, status: &AudioStatus, now: Instant, tick: Duration) -> Option<(f32, bool)> {
+        let delta = now.saturating_duration_since(self.last);
+        if delta < tick { return Some((f32::from_bits(self.token as u32), false)); }
+        self.last = now;
+        self.elapsed = (self.elapsed + delta.min(tick * 2)).min(REMOTE_VOLUME_GLIDE);
+        let fraction = self.elapsed.as_secs_f32() / REMOTE_VOLUME_GLIDE.as_secs_f32();
+        // Smoothstep: gentle acceleration and braking, in slider units. The
+        // selected logarithmic/linear gain curve remains the player's own.
+        let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+        let done = self.elapsed >= REMOTE_VOLUME_GLIDE;
+        let value = if done { self.to } else { self.from + (self.to - self.from) * smooth };
+        let next = (self.token & !u64::from(u32::MAX)) | u64::from(value.to_bits());
+        status.volume.compare_exchange(self.token, next, Ordering::Relaxed, Ordering::Relaxed).ok()?;
+        self.token = next;
+        Some((value, done))
+    }
+}
+
 pub fn spawn(volume: f32, log_volume: bool, device: Destination, events: Sender<AudioEvent>, wake: impl Fn() + Send + 'static) -> AudioHandle {
     let (tx, rx) = unbounded();
     let status = Arc::new(AudioStatus::default());
-    status.volume.store(volume.to_bits(), Ordering::Relaxed);
+    status.set_slider_volume(volume);
     status.log_volume.store(log_volume, Ordering::Relaxed);
     let st = status.clone();
     std::thread::Builder::new()
@@ -1842,6 +1909,7 @@ fn run(
     let mut held = false;
     // Whether the volume was the speaker's, last time round: it changes hands with the output.
     let mut on_speaker = false;
+    let mut volume_glide: Option<VolumeGlide> = None;
     loop {
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
         // waking to let go of the device.
@@ -1852,6 +1920,10 @@ fn run(
             Some(_) => Duration::from_secs(3600),
         };
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
+        let volume_tick = if output.remote.is_some() { SPEAKER_VOLUME_TICK } else { LOCAL_VOLUME_TICK };
+        let timeout = volume_glide.as_ref().map_or(timeout, |g| {
+            timeout.min((g.last + volume_tick).saturating_duration_since(Instant::now()))
+        });
         match rx.recv_timeout(timeout) {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
                 if generation != status.wanted_gen.load(Ordering::Relaxed) {
@@ -1893,7 +1965,7 @@ fn run(
                     sleep_vol = sleep_vol.min(timer.gain(Instant::now()));
                 }
                 sleep_hush = false;
-                player.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))) * sleep_vol);
+                player.set_volume(bar_gain(&status, &output, status.slider_volume()) * sleep_vol);
                 // Fade in only over a song still playing, both over the same length.
                 fading.retain(|f| !f.player.empty());
                 // Crossfaded into from its start, a song's silence before its music is
@@ -2096,7 +2168,7 @@ fn run(
                     // The sleep pause can still be fading out.
                     if sleep_hush && sleep.is_none() {
                         sleep_vol = 1.0;
-                        let v = bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed)));
+                        let v = bar_gain(&status, &output, status.slider_volume());
                         player.set_volume(v);
                         fading.iter().for_each(|f| f.player.set_volume(v));
                     }
@@ -2338,8 +2410,15 @@ fn run(
                     wake();
                 }
             }
+            Ok(AudioCmd::RampVolume(target)) => {
+                // A duplicate target must not keep restarting the one-second glide.
+                if volume_glide.as_ref().is_none_or(|g| g.to != target || g.token != status.volume.load(Ordering::Relaxed)) {
+                    volume_glide = VolumeGlide::new(&status, target, Instant::now());
+                }
+            }
             Ok(cmd @ (AudioCmd::Volume(_) | AudioCmd::Refresh)) => {
-                let v = f32::from_bits(status.volume.load(Ordering::Relaxed));
+                if matches!(&cmd, AudioCmd::Volume(_)) { volume_glide = None; }
+                let v = status.slider_volume();
                 if let (AudioCmd::Volume(v), Some(a)) = (cmd, &output.remote) {
                     a.set_volume(v);
                 }
@@ -2390,6 +2469,29 @@ fn run(
                 rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
             }
         }
+        // Remote absolute-volume glide. A local slider write changes the token and wins.
+        // Cancel if the slider is about to switch from the PC's gain to a speaker's level.
+        if output.remote.is_some() != on_speaker {
+            volume_glide = None;
+        } else if let Some(glide) = &mut volume_glide {
+            let now = Instant::now();
+            if glide.token != status.volume.load(Ordering::Relaxed) {
+                volume_glide = None;
+            } else if now.saturating_duration_since(glide.last) >= volume_tick {
+                match glide.advance(&status, now, volume_tick) {
+                    Some((level, done)) => {
+                        if let Some(speaker) = &output.remote { speaker.set_volume(level); }
+                        let gain = bar_gain(&status, &output, level) * sleep_vol;
+                        player.set_volume(gain);
+                        for f in &fading { f.player.set_volume(gain); }
+                        // Publish the actual intermediate level to the UI and remote clients.
+                        wake();
+                        if done { volume_glide = None; }
+                    }
+                    None => volume_glide = None,
+                }
+            }
+        }
         // The sleep timer's fade, and the volume back once it's over or called off.
         let paused = player.is_paused();
         sleep_hush &= !paused;
@@ -2406,7 +2508,7 @@ fn run(
         }
         if next != sleep_vol {
             sleep_vol = next;
-            let v = bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))) * sleep_vol;
+            let v = bar_gain(&status, &output, status.slider_volume()) * sleep_vol;
             player.set_volume(v);
             for f in &fading {
                 f.player.set_volume(v);
@@ -2440,15 +2542,15 @@ fn run(
             on_speaker = !on_speaker;
             if let Some(level) = output.speaker_level.take().filter(|_| on_speaker) {
                 if status.kept().is_none() {
-                    status.keep(Some(f32::from_bits(status.volume.load(Ordering::Relaxed))));
+                    status.keep(Some(status.slider_volume()));
                 }
-                status.volume.store(level.to_bits(), Ordering::Relaxed);
+                status.set_slider_volume(level);
             } else if let Some(kept) = status.kept().filter(|_| !on_speaker) {
-                status.volume.store(kept.to_bits(), Ordering::Relaxed);
+                status.set_slider_volume(kept);
                 status.keep(None);
             }
             // Normalization is each song's `Meter`'s, not the players'.
-            let v = bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))) * sleep_vol;
+            let v = bar_gain(&status, &output, status.slider_volume()) * sleep_vol;
             player.set_volume(v);
             for f in &fading {
                 f.player.set_volume(v);
@@ -2584,6 +2686,47 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_volume_glides_over_one_second_and_manual_volume_wins() {
+        let status = AudioStatus::default();
+        status.set_slider_volume(0.2);
+        let start = Instant::now();
+        let mut glide = VolumeGlide::new(&status, 1.0, start).unwrap();
+        let mut previous = 0.2;
+        for n in 1..=50 {
+            let (value, done) = glide.advance(&status, start + LOCAL_VOLUME_TICK * n, LOCAL_VOLUME_TICK).unwrap();
+            assert!(value >= previous && value <= 1.0);
+            assert_eq!(done, n == 50);
+            if n == 25 { assert!((value - 0.6).abs() < 0.0001); }
+            previous = value;
+        }
+        assert_eq!(status.slider_volume(), 1.0);
+        let mut down = VolumeGlide::new(&status, 0.0, start).unwrap();
+        down.advance(&status, start + LOCAL_VOLUME_TICK, LOCAL_VOLUME_TICK).unwrap();
+        let level = status.slider_volume();
+        // Even a manual write of exactly the current value cancels the glide.
+        status.set_slider_volume(level);
+        assert!(down.advance(&status, start + LOCAL_VOLUME_TICK * 2, LOCAL_VOLUME_TICK).is_none());
+        assert_eq!(status.slider_volume(), level);
+    }
+
+    #[test]
+    fn remote_volume_retargets_from_the_current_level_and_does_not_jump_after_a_stall() {
+        let status = AudioStatus::default();
+        status.set_slider_volume(0.2);
+        let start = Instant::now();
+        let mut up = VolumeGlide::new(&status, 1.0, start).unwrap();
+        let (level, done) = up.advance(&status, start + Duration::from_secs(5), LOCAL_VOLUME_TICK).unwrap();
+        assert!(!done && level < 0.21);
+        let restart = start + Duration::from_secs(5);
+        let mut down = VolumeGlide::new(&status, 0.0, restart).unwrap();
+        assert_eq!(down.from, level);
+        for n in 1..=50 {
+            down.advance(&status, restart + LOCAL_VOLUME_TICK * n, LOCAL_VOLUME_TICK).unwrap();
+        }
+        assert_eq!(status.slider_volume(), 0.0);
+    }
 
     #[test]
     fn cast_position_accounts_for_the_burst_and_stays_at_the_seek_target_until_playback() {
