@@ -524,6 +524,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_interactive_result_is_delivered_only_to_its_requesting_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (_state_tx, state) = watch::channel(Snapshot::default());
+        let (cmd_tx, _cmd_rx) = unbounded();
+        let (req_tx, req_rx) = bounded(32);
+        tokio::spawn(accept_loop(listener, state, cmd_tx, req_tx, Arc::new(|| {})));
+        let (mut first, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
+        let (mut second, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
+        first.next().await.unwrap().unwrap();
+        second.next().await.unwrap().unwrap();
+        first.send(Message::text(r#"{"cmd":"ytm_request","request_id":"abc","operation":"song","query":"Song","platform":"kick"}"#)).await.unwrap();
+        let request = tokio::task::spawn_blocking(move || req_rx.recv_timeout(Duration::from_secs(2))).await.unwrap().unwrap();
+        request.finish("queued", json!({"title":"Song"}));
+        let result = tokio::time::timeout(Duration::from_secs(2), first.next()).await.unwrap().unwrap().unwrap();
+        let Message::Text(result) = result else { panic!("expected result text"); };
+        let result: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(result["request_id"], "abc");
+        assert_eq!(result["status"], "queued");
+        assert!(tokio::time::timeout(Duration::from_millis(100), second.next()).await.is_err());
+    }
+
+    #[tokio::test]
     async fn a_client_gets_the_state_and_its_command_is_queued() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

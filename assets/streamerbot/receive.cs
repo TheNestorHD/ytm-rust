@@ -17,18 +17,18 @@
             || !CPH.TryGetArg("wsIdx", out index) || index < 0
             || !CPH.TryGetArg("message", out message)) return false;
 
+        if (String.IsNullOrWhiteSpace(message) || message.Length > 65536) return false;
+        JObject snapshot;
+        try { snapshot = JObject.Parse(message); }
+        catch { return false; }
         // A result belongs to the originating WebSocket client, not to the snapshot stream.
-        if (message.Length <= 65536 && client == CPH.GetGlobalVar<string>(ClientKey, false))
+        if (Str(snapshot, "type") == "ytm_result")
         {
-            try
-            {
-                var result = JObject.Parse(message);
-                if (Str(result, "type") == "ytm_result") return ResultReply(result);
-            }
-            catch (Exception ex) { CPH.LogWarn("ytm-rs: result decode failed: " + ex.Message); }
+            if (client != CPH.GetGlobalVar<string>(ClientKey, false)) return false;
+            try { return ResultReply(snapshot); }
+            catch (Exception ex) { CPH.LogWarn("ytm-rs: result handling failed: " + ex.Message); return false; }
         }
-        JObject snapshot = Decode(message);
-        if (snapshot == null) return false;
+        if (!ValidSnapshot(snapshot)) return false;
         string oldClient = CPH.GetGlobalVar<string>(ClientKey, false);
         bool connected = CPH.GetGlobalVar<bool>(ConnectedKey, false) && oldClient == client;
         JObject previous = connected ? Decode(CPH.GetGlobalVar<string>(SnapshotKey, false)) : null;

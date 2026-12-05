@@ -85,10 +85,16 @@ impl App {
                 } else { self.song_requests.volume = Some((request, target, until)); }
             }
         }
+        // Lookups run concurrently, but queue successful requests in arrival order.
+        let mut waiting_for_earlier = false;
         for pending in std::mem::take(&mut self.song_requests.searches) {
             if !pending.request.live() { continue; }
             if !prefs.enabled || pending.epoch != self.backend.api().epoch() || self.jam.guest() {
                 pending.request.finish("unavailable", Value::Null);
+                continue;
+            }
+            if waiting_for_earlier {
+                self.song_requests.searches.push(pending);
                 continue;
             }
             match pending.result.try_recv() {
@@ -110,7 +116,10 @@ impl App {
                 }
                 Ok(Ok(None)) => pending.request.finish("not_found", Value::Null),
                 Ok(Err(())) | Err(crossbeam_channel::TryRecvError::Disconnected) => pending.request.finish("failed", Value::Null),
-                Err(crossbeam_channel::TryRecvError::Empty) if now < pending.until => self.song_requests.searches.push(pending),
+                Err(crossbeam_channel::TryRecvError::Empty) if now < pending.until => {
+                    waiting_for_earlier = true;
+                    self.song_requests.searches.push(pending);
+                }
                 Err(crossbeam_channel::TryRecvError::Empty) => pending.request.finish("timeout", Value::Null),
             }
         }

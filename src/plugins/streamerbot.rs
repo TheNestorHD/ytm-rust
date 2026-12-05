@@ -1,5 +1,6 @@
 //! Streamer.bot action package using the existing Stream Deck WebSocket.
-//! No extra listener, no credentials, and no changes to the native wire format.
+//! No extra listener or credentials. The original Stream Deck wire format is retained;
+//! interactive Streamer.bot requests opt into correlated replies.
 //! Export schema 23 follows the official Streamer.bot 1.0.1 documentation example.
 //! The native WebSocket client and its two trigger bindings are configured once
 //! in Streamer.bot; their serialized schemas are not assumed here.
@@ -233,9 +234,14 @@ mod tests {
         assert_eq!(actions.len(), 18);
         let commands = result["data"]["commands"].as_array().unwrap();
         assert_eq!(commands.len(), 4);
-        for (i, n) in [2, 3, 8, 17].into_iter().enumerate() {
+        for (i, (n, alias)) in [(2, "!np"), (3, "!pp"), (8, "!vol"), (17, "!sr")].into_iter().enumerate() {
             assert_eq!(commands[i]["permittedGroups"], json!(["Moderators"]));
+            assert_eq!(commands[i]["command"], alias);
             assert_eq!(actions[n]["triggers"][0]["commandId"], commands[i]["id"]);
+            assert_eq!(actions[n]["triggers"][0]["type"], 401);
+        }
+        for (n, action) in actions.iter().enumerate() {
+            assert_eq!(action["triggers"].as_array().unwrap().len(), usize::from([2, 3, 8, 17].contains(&n)));
         }
         assert!(result["data"]["websocketClients"].as_array().unwrap().is_empty());
         let mut ids = HashSet::new();

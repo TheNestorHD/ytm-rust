@@ -1,6 +1,6 @@
     public bool Execute()
     {
-        if (!CommandAllowed()) return false;
+        if (__CHAT_FEEDBACK__ && !CommandAllowed()) return false;
         CPH.SetArgument("ytmCommandSent", false);
         int index;
         if (!Live(out index))

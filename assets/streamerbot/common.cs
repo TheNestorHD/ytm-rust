@@ -119,7 +119,7 @@
     // actual platform role. Redemption/donation triggers are configured by the streamer.
     private bool CommandAllowed()
     {
-        if (String.IsNullOrEmpty(Arg("commandId")) && String.IsNullOrEmpty(Arg("commandSource"))) return true;
+        if (String.IsNullOrEmpty(Arg("commandId")) && String.IsNullOrEmpty(Arg("commandSource")) && String.IsNullOrEmpty(Arg("command"))) return true;
         string platform = Arg("commandSource").ToLowerInvariant();
         if (platform != "twitch" && platform != "kick" && platform != "youtube") return false;
         if (!String.Equals(Arg("commandType"), "message", StringComparison.OrdinalIgnoreCase)) return false;
@@ -134,7 +134,6 @@
         string value = Arg("commandSource");
         if (value == "") value = Arg("ytmRequestPlatform");
         if (value == "") value = Arg("userType");
-        if (value == "") value = CPH.GetSource().ToString();
         value = value.ToLowerInvariant();
         return value == "kick" || value == "twitch" || value == "youtube" ? value : "";
     }
