@@ -660,9 +660,16 @@ settings-lua-streamerbot-import = Streamer.bot actions
 settings-lua-streamerbot-import-desc = Package for Streamer.bot 1.0 or later with local C# references and precompilation of every action.
 settings-lua-streamerbot-copy-import = Copy Import String
 settings-lua-streamerbot-copied = Copied to clipboard.
-settings-lua-streamerbot-setup = In Streamer.bot, add a WebSocket client with this address and automatic reconnect. Assign Message to [ytm-rs] Receive snapshot and Connection Closed to [ytm-rs] Disconnected. No automatic chat messages.
+settings-lua-streamerbot-setup = In Streamer.bot, add a WebSocket client with this address and automatic reconnect. Assign Message to [ytm-rs] Receive snapshot and Connection Closed to [ytm-rs] Disconnected. The four default commands reply in the source chat.
 settings-lua-streamerbot-help = View setup and variables
 
 settings-lua-streamerbot-folder = Streamer.bot installation folder
 settings-lua-streamerbot-folder-desc = Select the folder containing Newtonsoft.Json.dll. It is remembered for future exports.
 settings-lua-streamerbot-browse = Browse
+
+settings-lua-streamerbot-requests = Song Requests
+settings-lua-streamerbot-requests-desc = Allow song requests from the active Streamer.bot plugin. Configure access permissions and redemptions in Streamer.bot.
+settings-lua-streamerbot-request-queued = Block songs already waiting in the queue
+settings-lua-streamerbot-request-current = Block the current song
+settings-lua-streamerbot-request-recent = Block recently played songs
+settings-lua-streamerbot-request-minutes = Repeat protection (minutes)

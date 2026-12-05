@@ -108,3 +108,103 @@
             && Str(a, "artist") == Str(b, "artist")
             && Str(a, "album") == Str(b, "album");
     }
+
+    private string Arg(string key)
+    {
+        string value;
+        return CPH.TryGetArg(key, out value) && value != null ? value.Trim() : "";
+    }
+
+    // Command triggers are restricted by the native Moderators group AND the
+    // actual platform role. Redemption/donation triggers are configured by the streamer.
+    private bool CommandAllowed()
+    {
+        if (String.IsNullOrEmpty(Arg("commandId")) && String.IsNullOrEmpty(Arg("commandSource"))) return true;
+        string platform = Arg("commandSource").ToLowerInvariant();
+        if (platform != "twitch" && platform != "kick" && platform != "youtube") return false;
+        if (!String.Equals(Arg("commandType"), "message", StringComparison.OrdinalIgnoreCase)) return false;
+        bool mod;
+        string userId = Arg("userId");
+        return (CPH.TryGetArg("isModerator", out mod) && mod)
+            || (!String.IsNullOrEmpty(userId) && userId == Arg("broadcastUserId"));
+    }
+
+    private string Platform()
+    {
+        string value = Arg("commandSource");
+        if (value == "") value = Arg("ytmRequestPlatform");
+        if (value == "") value = Arg("userType");
+        if (value == "") value = CPH.GetSource().ToString();
+        value = value.ToLowerInvariant();
+        return value == "kick" || value == "twitch" || value == "youtube" ? value : "";
+    }
+
+    private string Broadcast()
+    {
+        string value = Arg("broadcast.id");
+        return value == "" ? Arg("broadcastId") : value;
+    }
+
+    private string Clean(string text, int max)
+    {
+        if (String.IsNullOrEmpty(text)) return "";
+        text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (text.Length <= max) return text;
+        int end = max - 1;
+        if (end > 0 && Char.IsHighSurrogate(text[end - 1])) end--;
+        return text.Substring(0, end) + "…";
+    }
+
+    private void Reply(string platform, string broadcast, string message)
+    {
+        message = Clean(message, 195);
+        CPH.SetArgument("ytmReply", message);
+        try
+        {
+            switch (platform)
+            {
+                case "kick": CPH.SendKickMessage(message, true, true); break;
+                case "twitch": CPH.SendMessage(message, true, true); break;
+                case "youtube":
+                    if (String.IsNullOrEmpty(broadcast)) CPH.SendYouTubeMessageToLatestMonitored(message, true, true);
+                    else CPH.SendYouTubeMessage(message, true, true, broadcast);
+                    break;
+                default: CPH.LogInfo("ytm-rs: " + message); break;
+            }
+        }
+        catch (Exception ex) { CPH.LogWarn("ytm-rs: chat reply failed: " + ex.Message); }
+    }
+
+    private bool Request(string operation, string query, int percent)
+    {
+        CPH.SetArgument("ytmCommandSent", false);
+        string platform = Platform();
+        string broadcast = Broadcast();
+        int index;
+        if (!Live(out index))
+        {
+            Reply(platform, broadcast, "El reproductor de música no está disponible en este momento.");
+            return false;
+        }
+        string user = Arg("userName");
+        if (user == "") user = Arg("user");
+        var id = Guid.NewGuid().ToString("N");
+        var payload = new JObject {
+            ["cmd"] = "ytm_request", ["request_id"] = id, ["operation"] = operation,
+            ["query"] = query, ["percent"] = percent, ["platform"] = platform,
+            ["user"] = Clean(user.TrimStart('@'), 100), ["broadcast"] = broadcast
+        };
+        try
+        {
+            CPH.WebsocketSend(payload.ToString(Newtonsoft.Json.Formatting.None), index);
+            CPH.SetArgument("ytmRequestId", id);
+            CPH.SetArgument("ytmCommandSent", true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn("ytm-rs: " + ex.Message);
+            Reply(platform, broadcast, "No se pudo comunicar con el reproductor de música.");
+            return false;
+        }
+    }

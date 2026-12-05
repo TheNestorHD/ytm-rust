@@ -10,11 +10,30 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const URL: &str = "ws://127.0.0.1:26540";
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RequestPrefs {
+    pub enabled: bool,
+    pub queued: bool,
+    pub current: bool,
+    pub recent: bool,
+    pub minutes: u32,
+}
+
+impl Default for RequestPrefs {
+    fn default() -> Self { Self { enabled: true, queued: true, current: true, recent: true, minutes: 15 } }
+}
+
+impl RequestPrefs {
+    pub fn normalized(mut self) -> Self { self.minutes = self.minutes.clamp(1, 60); self }
+}
 const COMMON: &str = include_str!("../../assets/streamerbot/common.cs");
 const RECEIVE: &str = include_str!("../../assets/streamerbot/receive.cs");
 const DISCONNECTED: &str = include_str!("../../assets/streamerbot/disconnected.cs");
 const NOW_PLAYING: &str = include_str!("../../assets/streamerbot/now-playing.cs");
 const CONTROL: &str = include_str!("../../assets/streamerbot/control.cs");
+const SONG_REQUEST: &str = include_str!("../../assets/streamerbot/song-request.cs");
 
 fn source(body: &str) -> String {
     format!("using System;\nusing System.Collections.Generic;\nusing Newtonsoft.Json.Linq;\n\npublic class CPHInline\n{{\n{COMMON}\n{body}\n}}\n")
@@ -61,8 +80,26 @@ fn control(payload: Value, needs_volume: bool) -> String {
     // JSON payload is generated from fixed literals, not user text.
     // Escape double quotes for a C# verbatim string.
     let payload = format!("@\"{}\"", payload.to_string().replace('"', "\"\""));
+    let toggle = payload.contains("toggle");
     CONTROL.replace("__PAYLOAD__", &payload)
         .replace("__NEEDS_VOLUME__", if needs_volume { "true" } else { "false" })
+        .replace("__CHAT_FEEDBACK__", if needs_volume || toggle { "true" } else { "false" })
+        .replace("__TOGGLE_FEEDBACK__", if toggle { "true" } else { "false" })
+}
+
+// Schema 23, as exported by the official Streamer.bot 1.0.1 Quotes Commands
+// example (trigger type 401; permittedGroups uses names, not installation IDs).
+// The source mask is a compatibility superset: C# accepts only normal chat
+// messages from Kick, Twitch or YouTube and checks moderator/broadcaster roles.
+fn command(n: usize, alias: &str, title: &str) -> Value {
+    json!({
+        "permittedUsers": [], "permittedGroups": ["Moderators"],
+        "id": id(2000+n), "name": format!("[ytm-rs] {title}"), "enabled": true,
+        "include": false, "mode": 0, "command": alias, "regexExplicitCapture": false,
+        "location": 0, "ignoreBotAccount": true, "ignoreInternal": true, "sources": 255,
+        "persistCounter": false, "persistUserCounter": false, "caseSensitive": false,
+        "globalCooldown": 0, "userCooldown": 0, "group": "ytm-rs", "grantType": 0
+    })
 }
 
 fn package(references: &[String]) -> Value {
@@ -93,11 +130,18 @@ fn package(references: &[String]) -> Value {
         } else { "Send an allowlisted command through the configured ytm-rs WebSocket client." };
         actions.push(action(n+3, name, description, &control(payload, volume), false, references));
     }
+    actions.push(action(17, "Song Request", "Uses rawInput (or ytmRequestQuery), with results routed to the originating platform.", SONG_REQUEST, false, references));
+    let defaults = [(2, "!np", "Now playing"), (3, "!pp", "Play / pause"), (8, "!vol", "Set volume"), (17, "!sr", "Song Request")];
+    let mut commands = Vec::new();
+    for (n, alias, title) in defaults {
+        commands.push(command(n, alias, title));
+        actions[n]["triggers"] = json!([{"commandId": id(2000+n), "id": id(3000+n), "type": 401, "enabled": true, "exclusions": []}]);
+    }
     json!({
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
             "author": "ytm-rs contributors",
-            "version": "1.0.2",
+            "version": "1.1.0",
             "description": "Experimental actions. Add a WebSocket client for ws://127.0.0.1:26540 and bind Message/Connection Closed as documented.",
             "autoRunAction": null,
             "minimumVersion": "1.0.0"
@@ -105,7 +149,7 @@ fn package(references: &[String]) -> Value {
         "data": {
             "actions": actions,
             "queues": [],
-            "commands": [],
+            "commands": commands,
             "websocketServers": [],
             "websocketClients": [],
             "timers": []
@@ -186,7 +230,13 @@ mod tests {
         let result: Value = serde_json::from_str(&decoded).unwrap();
         assert_eq!(result, package(&references));
         let actions = result["data"]["actions"].as_array().unwrap();
-        assert_eq!(actions.len(), 17);
+        assert_eq!(actions.len(), 18);
+        let commands = result["data"]["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 4);
+        for (i, n) in [2, 3, 8, 17].into_iter().enumerate() {
+            assert_eq!(commands[i]["permittedGroups"], json!(["Moderators"]));
+            assert_eq!(actions[n]["triggers"][0]["commandId"], commands[i]["id"]);
+        }
         assert!(result["data"]["websocketClients"].as_array().unwrap().is_empty());
         let mut ids = HashSet::new();
         for a in actions {
@@ -200,6 +250,8 @@ mod tests {
             assert!(code.contains("class CPHInline"));
             assert!(!code.contains("__PAYLOAD__"));
             assert!(!code.contains("__NEEDS_VOLUME__"));
+            assert!(!code.contains("__CHAT_FEEDBACK__"));
+            assert!(!code.contains("__TOGGLE_FEEDBACK__"));
         }
     }
 }

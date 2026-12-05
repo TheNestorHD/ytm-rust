@@ -39,6 +39,7 @@ mod row_drag;
 mod seek_wheel;
 mod shell;
 mod shuffle;
+mod song_requests;
 mod titlebar;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
@@ -464,6 +465,7 @@ pub struct App {
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
+    song_requests: song_requests::State,
     plugins: crate::plugins::Manager,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
@@ -1098,6 +1100,7 @@ impl App {
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
+            song_requests: song_requests::State::default(),
             plugins,
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
@@ -2066,6 +2069,7 @@ impl eframe::App for App {
             self.glow = None;
             self.restore_art();
         }
+        self.sync_song_requests(ctx);
         self.sync_remote(ctx);
         self.sync_plugins(ctx);
         self.sync_tempo();

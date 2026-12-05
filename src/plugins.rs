@@ -214,6 +214,7 @@ pub struct Row {
     pub lyric_advance_ms: Option<i32>,
     pub web_pairing: Option<WebPairing>,
     pub streamerbot_dir: Option<String>,
+    pub streamerbot_requests: Option<streamerbot::RequestPrefs>,
     pub history: Vec<String>,
     pub copies: Vec<(String, String)>,
 }
@@ -380,6 +381,18 @@ impl Manager {
         streamerbot::references(directory)?;
         self.prefs.entry(id.to_owned()).or_default().streamerbot_dir = Some(directory.to_string_lossy().into_owned());
         Ok(())
+    }
+
+    pub fn set_song_request_prefs(&mut self, id: &str, prefs: streamerbot::RequestPrefs) {
+        if self.entries.iter().any(|e| e.manifest.id == id && e.manifest.has("streamerbot")) {
+            self.prefs.entry(id.to_owned()).or_default().streamerbot_requests = Some(prefs.normalized());
+        }
+    }
+
+    pub fn song_request_prefs(&self) -> Option<streamerbot::RequestPrefs> {
+        let entry = self.entries.iter().find(|e| e.manifest.has("streamerbot")
+            && e.worker.as_ref().is_some_and(Worker::accepting))?;
+        Some(self.prefs.get(&entry.manifest.id).and_then(|p| p.streamerbot_requests).unwrap_or_default().normalized())
     }
 
     /// Host-managed live setting. Independent of Lua's startup-only settings and
@@ -588,6 +601,7 @@ impl Manager {
                 lyric_advance_ms: e.manifest.has("obs_overlay").then(|| overlay::lyric_advance_ms(self.prefs.get(&e.manifest.id))),
                 web_pairing: w.filter(|w| w.accepting()).and_then(|w| w.web_remote.as_ref()).and_then(|r| r.pairing()),
                 streamerbot_dir: self.prefs.get(&e.manifest.id).and_then(|p| p.streamerbot_dir.clone()),
+                streamerbot_requests: e.manifest.has("streamerbot").then(|| self.prefs.get(&e.manifest.id).and_then(|p| p.streamerbot_requests).unwrap_or_default().normalized()),
                 history: report.history.into_iter().collect(),
                 copies: report.copies.into_iter().collect(),
             }

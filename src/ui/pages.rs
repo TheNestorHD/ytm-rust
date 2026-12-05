@@ -3756,6 +3756,30 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
                         }
                     }
                 });
+                if let Some(mut prefs) = row.streamerbot_requests {
+                    divider(ui);
+                    setting_row(ui, tr!("settings-lua-streamerbot-requests"), Some(tr!("settings-lua-streamerbot-requests-desc")), |ui| {
+                        if ui.checkbox(&mut prefs.enabled, "").changed() { app.plugins.set_song_request_prefs(&row.id, prefs); }
+                    });
+                    if prefs.enabled {
+                        setting_row(ui, tr!("settings-lua-streamerbot-request-queued"), None, |ui| {
+                            if ui.checkbox(&mut prefs.queued, "").changed() { app.plugins.set_song_request_prefs(&row.id, prefs); }
+                        });
+                        setting_row(ui, tr!("settings-lua-streamerbot-request-current"), None, |ui| {
+                            if ui.checkbox(&mut prefs.current, "").changed() { app.plugins.set_song_request_prefs(&row.id, prefs); }
+                        });
+                        setting_row(ui, tr!("settings-lua-streamerbot-request-recent"), None, |ui| {
+                            if ui.checkbox(&mut prefs.recent, "").changed() { app.plugins.set_song_request_prefs(&row.id, prefs); }
+                        });
+                        if prefs.recent {
+                            setting_row(ui, tr!("settings-lua-streamerbot-request-minutes"), None, |ui| {
+                                if ui.add(egui::Slider::new(&mut prefs.minutes, 1..=60)).changed() {
+                                    app.plugins.set_song_request_prefs(&row.id, prefs);
+                                }
+                            });
+                        }
+                    }
+                }
                 if !filtering() {
                     ui.label(tr!("settings-lua-streamerbot-setup"));
                     if ui.button(tr!("settings-lua-streamerbot-help")).clicked() {

@@ -9,12 +9,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http;
@@ -84,7 +84,61 @@ pub enum Cmd {
     Repeat(Option<RepeatMode>),
 }
 
+// Correlated request/reply frames are opt-in. Existing Stream Deck clients still
+// receive only their original snapshots and use their original commands.
+#[derive(Debug)]
+pub enum RequestKind {
+    Song(String),
+    Toggle,
+    Volume(u8),
+}
+
+pub struct RequestAction {
+    pub kind: RequestKind,
+    context: Value,
+    reply: mpsc::Sender<Value>,
+}
+
+impl RequestAction {
+    pub fn live(&self) -> bool { !self.reply.is_closed() }
+
+    pub fn finish(self, status: &str, data: Value) {
+        let mut frame = self.context;
+        frame["type"] = json!("ytm_result");
+        frame["status"] = json!(status);
+        frame["data"] = data;
+        let _ = self.reply.try_send(frame);
+    }
+}
+
+fn parse_request(text: &str, reply: mpsc::Sender<Value>) -> Option<RequestAction> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v["cmd"].as_str()? != "ytm_request" { return None; }
+    let id = v["request_id"].as_str()?;
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return None; }
+    let operation = v["operation"].as_str()?;
+    let kind = match operation {
+        "song" => {
+            let query = v["query"].as_str()?.trim();
+            if query.is_empty() || query.chars().count() > 300 { return None; }
+            RequestKind::Song(query.to_owned())
+        }
+        "toggle" => RequestKind::Toggle,
+        "volume" => RequestKind::Volume(u8::try_from(v["percent"].as_u64()?).ok().filter(|n| *n <= 100)?),
+        _ => return None,
+    };
+    let short = |k: &str, max: usize| v[k].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect::<String>();
+    let platform = short("platform", 16);
+    if !matches!(platform.as_str(), "" | "kick" | "twitch" | "youtube") { return None; }
+    Some(RequestAction { kind, context: json!({
+        "request_id": id, "operation": operation, "platform": platform,
+        "user": short("user", 100), "broadcast": short("broadcast", 100)
+    }), reply })
+}
+
 pub struct Remote {
+    requests: Receiver<RequestAction>,
+    request_tx: Sender<RequestAction>,
     cmds: Receiver<Cmd>,
     cmd_tx: Sender<Cmd>,
     state: watch::Sender<Snapshot>,
@@ -95,9 +149,12 @@ pub struct Remote {
 impl Remote {
     pub fn new() -> Self {
         let (cmd_tx, cmds) = unbounded();
+        let (request_tx, requests) = bounded(32);
         let (state, rx) = watch::channel(Snapshot::default());
         drop(rx);
         Self {
+            requests,
+            request_tx,
             cmds,
             cmd_tx,
             state,
@@ -117,6 +174,7 @@ impl Remote {
         }
         let (stop_tx, stop_rx) = oneshot::channel();
         let cmd_tx = self.cmd_tx.clone();
+        let request_tx = self.request_tx.clone();
         let state = self.state.subscribe();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let spawned = std::thread::Builder::new()
@@ -132,7 +190,7 @@ impl Remote {
                         return;
                     }
                 };
-                rt.block_on(run(cmd_tx, state, wake, stop_rx));
+                rt.block_on(run(cmd_tx, request_tx, state, wake, stop_rx));
             });
         if let Err(e) = spawned {
             log::warn!("remote control: {e}");
@@ -159,6 +217,8 @@ impl Remote {
         });
     }
 
+    pub fn drain_requests(&self) -> Vec<RequestAction> { self.requests.try_iter().collect() }
+
     pub fn drain(&self) -> Vec<Cmd> {
         self.cmds.try_iter().collect()
     }
@@ -172,6 +232,7 @@ impl Drop for Remote {
 
 async fn run(
     cmds: Sender<Cmd>,
+    requests: Sender<RequestAction>,
     state: watch::Receiver<Snapshot>,
     wake: Arc<dyn Fn() + Send + Sync>,
     mut stop: oneshot::Receiver<()>,
@@ -187,7 +248,7 @@ async fn run(
                         logged = false;
                         tokio::select! {
                             _ = &mut stop => return,
-                            _ = accept_loop(listener, state.clone(), cmds.clone(), wake.clone()) => {}
+                            _ = accept_loop(listener, state.clone(), cmds.clone(), requests.clone(), wake.clone()) => {}
                         }
                     }
                     Err(e) => {
@@ -229,6 +290,7 @@ async fn accept_loop(
     listener: TcpListener,
     state: watch::Receiver<Snapshot>,
     cmds: Sender<Cmd>,
+    requests: Sender<RequestAction>,
     wake: Arc<dyn Fn() + Send + Sync>,
 ) {
     loop {
@@ -237,9 +299,10 @@ async fn accept_loop(
         };
         let state = state.clone();
         let cmds = cmds.clone();
+        let requests = requests.clone();
         let wake = wake.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle(stream, state, cmds, wake).await {
+            if let Err(e) = handle(stream, state, cmds, requests, wake).await {
                 log::debug!("remote client: {e}");
             }
         });
@@ -250,6 +313,7 @@ async fn handle(
     stream: tokio::net::TcpStream,
     mut state: watch::Receiver<Snapshot>,
     cmds: Sender<Cmd>,
+    requests: Sender<RequestAction>,
     wake: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), tokio_tungstenite::tungstenite::Error> {
     let ws = tokio_tungstenite::accept_hdr_async_with_config(
@@ -259,10 +323,14 @@ async fn handle(
     )
     .await?;
     let (mut write, mut read) = ws.split();
+    let (reply_tx, mut replies) = mpsc::channel::<Value>(32);
     let snap = state.borrow_and_update().clone();
     write.send(Message::text(snapshot_json(&snap))).await?;
     loop {
         tokio::select! {
+            Some(reply) = replies.recv() => {
+                write.send(Message::text(reply.to_string())).await?;
+            }
             changed = state.changed() => {
                 if changed.is_err() {
                     return Ok(());
@@ -273,6 +341,13 @@ async fn handle(
             msg = read.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
+                        if let Some(request) = parse_request(&text, reply_tx.clone()) {
+                            match requests.try_send(request) {
+                                Ok(()) => wake(),
+                                Err(e) => e.into_inner().finish("busy", Value::Null),
+                            }
+                            continue;
+                        }
                         match parse_cmd(&text) {
                             Some(cmd) => {
                                 let _ = cmds.send(cmd);
@@ -367,6 +442,21 @@ mod tests {
     }
 
     #[test]
+    fn interactive_requests_are_validated_separately_from_legacy_commands() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let input = r#"{"cmd":"ytm_request","request_id":"abc","operation":"song","query":"  Rick Astley  ","platform":"kick","user":"viewer"}"#;
+        assert_eq!(parse_cmd(input), None);
+        let req = parse_request(input, tx.clone()).unwrap();
+        assert!(matches!(&req.kind, RequestKind::Song(q) if q == "Rick Astley"));
+        req.finish("queued", json!({"title":"Song"}));
+        let reply = rx.try_recv().unwrap();
+        assert_eq!(reply["request_id"], "abc");
+        assert_eq!(reply["platform"], "kick");
+        assert_eq!(reply["status"], "queued");
+        assert!(parse_request(r#"{"cmd":"ytm_request","request_id":"abc","operation":"volume","percent":101}"#, tx).is_none());
+    }
+
+    #[test]
     fn junk_is_not_a_command() {
         for bad in [
             "",
@@ -417,7 +507,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (_tx, rx) = watch::channel(Snapshot::default());
         let (cmd_tx, _cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {})));
+        tokio::spawn(accept_loop(listener, rx, cmd_tx, bounded(32).0, Arc::new(|| {})));
 
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -442,7 +532,7 @@ mod tests {
             ..Snapshot::default()
         });
         let (cmd_tx, cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {})));
+        tokio::spawn(accept_loop(listener, rx, cmd_tx, bounded(32).0, Arc::new(|| {})));
 
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
             .await

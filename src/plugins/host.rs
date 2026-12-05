@@ -51,6 +51,7 @@ pub struct PluginPrefs {
     pub overlay_token: Option<String>,
     pub overlay_lyric_advance_ms: Option<i32>,
     pub streamerbot_dir: Option<String>,
+    pub streamerbot_requests: Option<super::streamerbot::RequestPrefs>,
 }
 
 impl PluginPrefs {
