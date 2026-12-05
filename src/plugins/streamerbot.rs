@@ -1,9 +1,8 @@
 //! Streamer.bot action package using the existing Stream Deck WebSocket.
 //! No extra listener or credentials. The original Stream Deck wire format is retained;
 //! interactive Streamer.bot requests opt into correlated replies.
-//! Export schema 23 follows the official Streamer.bot 1.0.1 documentation example.
-//! The native WebSocket client and its two trigger bindings are configured once
-//! in Streamer.bot; their serialized schemas are not assumed here.
+//! Export schema 24 follows a real Streamer.bot 1.0.7 export containing the
+//! WebSocket client, its message/closed triggers and the three chat sources.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::GzEncoder};
 use serde_json::{Value, json};
@@ -11,6 +10,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const URL: &str = "ws://127.0.0.1:26540";
+// Stable IDs retain the existing client and bindings on upgrades of the tested package.
+const CLIENT_ID: &str = "bb9af51b-0930-47dc-8191-c8117fb0e568";
+const RECEIVE_TRIGGER_ID: &str = "04f983c2-945a-4721-a511-128ce5536f71";
+const CLOSED_TRIGGER_ID: &str = "bfba65b7-e8ff-49fb-935a-f984498057c7";
+// Exact mask from a 1.0.7 export with only Twitch, YouTube and Kick Message selected.
+const CHAT_SOURCES: u32 = 2_098_177;
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -90,16 +95,14 @@ fn control(payload: Value, needs_volume: bool) -> String {
         .replace("__SKIP_FEEDBACK__", if skip { "true" } else { "false" })
 }
 
-// Schema 23, as exported by the official Streamer.bot 1.0.1 Quotes Commands
-// example (trigger type 401; permittedGroups uses names, not installation IDs).
-// The source mask is a compatibility superset: C# accepts only normal chat
-// messages from Kick, Twitch or YouTube and checks moderator/broadcaster roles.
+// Command triggers use type 401 and permittedGroups uses group names.
+// The exact three-source mask is verified against the native schema 24 export.
 fn command(n: usize, alias: &str, title: &str) -> Value {
     json!({
         "permittedUsers": [], "permittedGroups": ["Moderators"],
         "id": id(2000+n), "name": format!("[ytm-rs] {title}"), "enabled": true,
         "include": false, "mode": 0, "command": alias, "regexExplicitCapture": false,
-        "location": 0, "ignoreBotAccount": true, "ignoreInternal": true, "sources": 255,
+        "location": 0, "ignoreBotAccount": true, "ignoreInternal": true, "sources": CHAT_SOURCES,
         "persistCounter": false, "persistUserCounter": false, "caseSensitive": false,
         "globalCooldown": 0, "userCooldown": 0, "group": "ytm-rs", "grantType": 0
     })
@@ -107,8 +110,8 @@ fn command(n: usize, alias: &str, title: &str) -> Value {
 
 fn package(references: &[String]) -> Value {
     let mut actions = vec![
-        action(0, "Receive snapshot", "Bind only the ytm-rs WebSocket Client Message trigger. Precompile on startup to register custom triggers.", RECEIVE, true, references),
-        action(1, "Disconnected", "Bind the ytm-rs WebSocket Client Connection Closed trigger.", DISCONNECTED, false, references),
+        action(0, "Receive snapshot", "Receives messages from the imported ytm-rs WebSocket client. Precompile on startup to register custom triggers.", RECEIVE, true, references),
+        action(1, "Disconnected", "Handles the imported ytm-rs WebSocket client closing.", DISCONNECTED, false, references),
         action(2, "Now playing", "Populates ytmTitle, ytmArtist, ytmNowPlaying and other arguments for following sub-actions.", NOW_PLAYING, false, references),
     ];
     let controls = [
@@ -140,26 +143,39 @@ fn package(references: &[String]) -> Value {
         commands.push(command(n, alias, title));
         actions[n]["triggers"] = json!([{"commandId": id(2000+n), "id": id(3000+n), "type": 401, "enabled": true, "exclusions": []}]);
     }
+    actions[0]["triggers"] = json!([{
+        "clientId": CLIENT_ID, "id": RECEIVE_TRIGGER_ID, "type": 805, "enabled": true, "exclusions": []
+    }]);
+    actions[1]["triggers"] = json!([{
+        "clientId": CLIENT_ID, "id": CLOSED_TRIGGER_ID, "type": 804, "enabled": true, "exclusions": []
+    }]);
+    // Keep the client disconnected on import, so the user chooses when to connect.
+    // Subsequent involuntary disconnects use Streamer.bot's native reconnection.
+    let client = json!({
+        "id": CLIENT_ID, "name": "ytm-rs", "endpoint": URL,
+        "tlsProtocols": 4032, "autoConnect": false, "reconnectOnDisconnect": true,
+        "retryInterval": 30, "enableCompression": false, "messageQueue": false
+    });
     json!({
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
             "author": "ytm-rs contributors",
             "version": "1.2.0",
-            "description": "Experimental actions. Add a WebSocket client for ws://127.0.0.1:26540 and bind Message/Connection Closed as documented.",
+            "description": "18 actions, five moderator chat commands and a preconfigured local WebSocket client with both triggers. Connect ytm-rs after importing.",
             "autoRunAction": null,
-            "minimumVersion": "1.0.0"
+            "minimumVersion": "1.0.7"
         },
         "data": {
             "actions": actions,
             "queues": [],
             "commands": commands,
             "websocketServers": [],
-            "websocketClients": [],
+            "websocketClients": [client],
             "timers": []
         },
-        "version": 23,
-        "exportedFrom": "1.0.1",
-        "minimumVersion": "1.0.0"
+        "version": 24,
+        "exportedFrom": "1.0.7",
+        "minimumVersion": "1.0.7"
     })
 }
 
@@ -239,16 +255,45 @@ mod tests {
         for (i, (n, alias)) in [(2, "!np"), (3, "!pp"), (4, "!skip"), (8, "!vol"), (17, "!sr")].into_iter().enumerate() {
             assert_eq!(commands[i]["permittedGroups"], json!(["Moderators"]));
             assert_eq!(commands[i]["command"], alias);
+            assert_eq!(commands[i]["sources"], 2_098_177);
+            assert_eq!(commands[i]["grantType"], 0);
+            assert_eq!(commands[i]["include"], false);
+            assert_eq!(commands[i]["enabled"], true);
             assert_eq!(actions[n]["triggers"][0]["commandId"], commands[i]["id"]);
             assert_eq!(actions[n]["triggers"][0]["type"], 401);
         }
         for (n, action) in actions.iter().enumerate() {
-            assert_eq!(action["triggers"].as_array().unwrap().len(), usize::from([2, 3, 4, 8, 17].contains(&n)));
+            assert_eq!(action["triggers"].as_array().unwrap().len(), usize::from([0, 1, 2, 3, 4, 8, 17].contains(&n)));
         }
-        assert!(result["data"]["websocketClients"].as_array().unwrap().is_empty());
+        assert_eq!(result["version"], 24);
+        assert_eq!(result["exportedFrom"], "1.0.7");
+        assert_eq!(result["minimumVersion"], "1.0.7");
+        assert_eq!(result["meta"]["minimumVersion"], "1.0.7");
+        let clients = result["data"]["websocketClients"].as_array().unwrap();
+        assert_eq!(clients.len(), 1);
+        let client = &clients[0];
+        // Fields and trigger types are taken from the native 1.0.7 export.
+        assert_eq!(*client, json!({
+            "id": CLIENT_ID, "name": "ytm-rs", "endpoint": URL,
+            "tlsProtocols": 4032, "autoConnect": false, "reconnectOnDisconnect": true,
+            "retryInterval": 30, "enableCompression": false, "messageQueue": false
+        }));
+        assert_eq!(actions[0]["triggers"][0], json!({
+            "clientId": CLIENT_ID, "id": RECEIVE_TRIGGER_ID, "type": 805, "enabled": true, "exclusions": []
+        }));
+        assert_eq!(actions[1]["triggers"][0], json!({
+            "clientId": CLIENT_ID, "id": CLOSED_TRIGGER_ID, "type": 804, "enabled": true, "exclusions": []
+        }));
         let mut ids = HashSet::new();
+        assert!(ids.insert(client["id"].as_str().unwrap()));
+        for command in commands {
+            assert!(ids.insert(command["id"].as_str().unwrap()));
+        }
         for a in actions {
             assert!(ids.insert(a["id"].as_str().unwrap()));
+            for trigger in a["triggers"].as_array().unwrap() {
+                assert!(ids.insert(trigger["id"].as_str().unwrap()));
+            }
             let sub = &a["subActions"][0];
             assert!(ids.insert(sub["id"].as_str().unwrap()));
             assert_eq!(sub["type"], 99999);

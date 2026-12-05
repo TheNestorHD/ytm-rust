@@ -544,14 +544,14 @@ settings-lua-web-remote-revoke-all = Desvincular todos
 settings-lua-web-remote-revoked = Autorización revocada.
 
 settings-lua-streamerbot = Streamer.bot Integration
-settings-lua-streamerbot-desc = Integra eventos y controles con el WebSocket local de Stream Deck. Incluye un paquete de acciones para Streamer.bot 1.0+.
+settings-lua-streamerbot-desc = Integra eventos y controles con el WebSocket local de Stream Deck. Incluye un paquete de acciones y cliente WebSocket para Streamer.bot 1.0.7 o posterior.
 settings-lua-streamerbot-permission = Activa el WebSocket original de Stream Deck, solo en 127.0.0.1. No tiene autenticación; otros programas locales pueden enviar órdenes.
 settings-lua-streamerbot-url = Dirección WebSocket
 settings-lua-streamerbot-import = Acciones de Streamer.bot
-settings-lua-streamerbot-import-desc = 18 acciones y cinco comandos para moderadores (!np, !pp, !skip, !vol, !sr), con referencias C# locales y precompilación.
+settings-lua-streamerbot-import-desc = 18 acciones, cinco comandos para moderadores (!np, !pp, !skip, !vol, !sr) y un cliente WebSocket preconfigurado, con referencias C# locales y precompilación.
 settings-lua-streamerbot-copy-import = Copiar Import String
 settings-lua-streamerbot-copied = Copiado al portapapeles.
-settings-lua-streamerbot-setup = En Streamer.bot, crea un cliente WebSocket con esta dirección y reconexión automática. Asigna Message a [ytm-rs] Receive snapshot y Connection Closed a [ytm-rs] Disconnected. Los cinco comandos predeterminados responden en el chat de origen.
+settings-lua-streamerbot-setup = Importa el paquete en Streamer.bot y conecta el cliente WebSocket ytm-rs. Incluye ambos triggers y los cinco comandos para moderadores. Verifica que los comandos estén habilitados; las respuestas van al chat de origen.
 settings-lua-streamerbot-help = Ver instrucciones y variables
 
 settings-lua-streamerbot-folder = Carpeta de instalación de Streamer.bot

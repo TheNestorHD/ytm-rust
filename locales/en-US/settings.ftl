@@ -653,14 +653,14 @@ settings-lua-web-remote-revoke-all = Revoke all devices
 settings-lua-web-remote-revoked = Authorization revoked.
 
 settings-lua-streamerbot = Streamer.bot Integration
-settings-lua-streamerbot-desc = Integrate events and controls through the local Stream Deck WebSocket. Includes an action package for Streamer.bot 1.0+.
+settings-lua-streamerbot-desc = Integrate events and controls through the local Stream Deck WebSocket. Includes an action and WebSocket client package for Streamer.bot 1.0.7+.
 settings-lua-streamerbot-permission = Enables the original Stream Deck WebSocket on 127.0.0.1 only. It has no authentication; other local programs can send commands.
 settings-lua-streamerbot-url = WebSocket address
 settings-lua-streamerbot-import = Streamer.bot actions
-settings-lua-streamerbot-import-desc = 18 actions and five moderator commands (!np, !pp, !skip, !vol, !sr) with local C# references and precompilation.
+settings-lua-streamerbot-import-desc = 18 actions, five moderator commands (!np, !pp, !skip, !vol, !sr) and a preconfigured WebSocket client with local C# references and precompilation.
 settings-lua-streamerbot-copy-import = Copy Import String
 settings-lua-streamerbot-copied = Copied to clipboard.
-settings-lua-streamerbot-setup = In Streamer.bot, add a WebSocket client with this address and automatic reconnect. Assign Message to [ytm-rs] Receive snapshot and Connection Closed to [ytm-rs] Disconnected. The five default commands reply in the source chat.
+settings-lua-streamerbot-setup = Import the package in Streamer.bot and connect the ytm-rs WebSocket client. Both triggers and the five moderator commands are included. Verify the commands are enabled; replies go to the source chat.
 settings-lua-streamerbot-help = View setup and variables
 
 settings-lua-streamerbot-folder = Streamer.bot installation folder
