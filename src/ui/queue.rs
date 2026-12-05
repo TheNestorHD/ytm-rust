@@ -385,7 +385,7 @@ impl Queue {
         new.sort_by_key(|&i| key(i));
         self.index = cur.and_then(|cur| new.iter().position(|&i| i == cur));
         if let Some(i) = self.index {
-            new.splice(i + 1..i + 1, priority);
+            drop(new.splice(i + 1..i + 1, priority));
         }
         let mut old: Vec<Entry> = self.entries.iter_mut().map(std::mem::take).collect();
         self.entries = new.into_iter().map(|i| std::mem::take(&mut old[i])).collect();
@@ -433,7 +433,9 @@ impl Queue {
     pub(super) fn request_next(&mut self, mut entry: Entry) -> bool {
         entry.song_request = true;
         entry.request_priority = true;
-        let Some(_) = self.index else { return self.play_next(entry) };
+        if self.index.is_none() {
+            return self.play_next(entry);
+        }
         let gap = self.request_block().end;
         self.insert_at(gap, entry);
         false
