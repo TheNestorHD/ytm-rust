@@ -71,3 +71,7 @@ Schema reference for command permissions and trigger bindings: https://github.co
 ## Follow-up test build (1.2.0)
 
 The five default commands include !skip. Chat !np sends a correlated now request to the player rather than using Streamer.bot's cached snapshot. A non-chat Now playing invocation still returns the most recent snapshot synchronously. !skip reports a change to the next queue entry, or reports that no next song exists. The receiver normalizes native argument types and accepts correlated results from the validated local endpoint even when a cached client ID is outdated. Debug logging includes request ID, operation, status and platform. Song requests use the next-song priority block in FIFO order; normal playlist entries remain behind that block. Native repeat/shuffle and manual queue editing still apply. The client, Message/Closed trigger bindings and exact source mask are included using the native schema 24 export. Reimport both sending and receiving actions together. Windows runtime verification remains required.
+
+### Import compatibility metadata
+
+A native Streamer.bot 1.0.7 export uses schema 24, `exportedFrom: "1.0.7"`, top-level `minimumVersion: "1.0.0-alpha.1"` and `meta.minimumVersion: null`. Preserve these exact values: an explicit 1.0.7 minimum in both locations caused the 1.0.7 importer to reject the package. The metadata is not a claim of tested support for older versions; runtime validation targets 1.0.7.

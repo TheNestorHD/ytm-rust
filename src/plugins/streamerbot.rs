@@ -156,6 +156,8 @@ fn package(references: &[String]) -> Value {
         "tlsProtocols": 4032, "autoConnect": false, "reconnectOnDisconnect": true,
         "retryInterval": 30, "enableCompression": false, "messageQueue": false
     });
+    // Preserve native 1.0.7 export compatibility metadata. An explicit meta
+    // minimum of 1.0.7 was rejected by Streamer.bot 1.0.7 itself.
     json!({
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
@@ -163,7 +165,7 @@ fn package(references: &[String]) -> Value {
             "version": "1.2.0",
             "description": "18 actions, five moderator chat commands and a preconfigured local WebSocket client with both triggers. Connect ytm-rs after importing.",
             "autoRunAction": null,
-            "minimumVersion": "1.0.7"
+            "minimumVersion": null
         },
         "data": {
             "actions": actions,
@@ -175,7 +177,7 @@ fn package(references: &[String]) -> Value {
         },
         "version": 24,
         "exportedFrom": "1.0.7",
-        "minimumVersion": "1.0.7"
+        "minimumVersion": "1.0.0-alpha.1"
     })
 }
 
@@ -267,8 +269,8 @@ mod tests {
         }
         assert_eq!(result["version"], 24);
         assert_eq!(result["exportedFrom"], "1.0.7");
-        assert_eq!(result["minimumVersion"], "1.0.7");
-        assert_eq!(result["meta"]["minimumVersion"], "1.0.7");
+        assert_eq!(result["minimumVersion"], "1.0.0-alpha.1");
+        assert!(result["meta"]["minimumVersion"].is_null());
         let clients = result["data"]["websocketClients"].as_array().unwrap();
         assert_eq!(clients.len(), 1);
         let client = &clients[0];
