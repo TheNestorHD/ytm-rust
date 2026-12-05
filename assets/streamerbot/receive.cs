@@ -98,6 +98,9 @@
             default: message = op == "song" ? "La canción solicitada por " + mention + " no pudo agregarse."
                 : "No se pudo confirmar el cambio en el reproductor."; break;
         }
+        // Multiple imported receivers or triggers can observe the same frame.
+        // Claim the result before posting to chat or dispatching a custom event.
+        if (!ClaimResult(requestId)) return true;
         var args = new Dictionary<string, object> {
             {"ytmRequestId", requestId}, {"ytmRequestOperation", op}, {"ytmRequestStatus", status},
             {"ytmRequestPlatform", platform}, {"ytmRequestUser", user},

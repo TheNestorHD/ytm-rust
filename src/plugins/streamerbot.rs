@@ -162,7 +162,7 @@ fn package(references: &[String]) -> Value {
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
             "author": "ytm-rs contributors",
-            "version": "1.2.0",
+            "version": "1.2.1",
             "description": "18 actions, five moderator chat commands and a preconfigured local WebSocket client with both triggers. Connect ytm-rs after importing.",
             "autoRunAction": null,
             "minimumVersion": null
@@ -303,6 +303,19 @@ mod tests {
             assert_eq!(sub["precompile"], true);
             let code = String::from_utf8(STANDARD.decode(sub["byteCode"].as_str().unwrap()).unwrap()).unwrap();
             assert!(code.contains("class CPHInline"));
+            assert!(code.contains("private bool ClaimOnce("));
+            assert!(code.contains("String.Intern("));
+            // Each default command must claim the chat message before acting.
+            // The receiver must claim its request ID before Reply/TriggerCodeEvent.
+            let action_name = a["name"].as_str().unwrap();
+            if action_name == "[ytm-rs] Receive snapshot" {
+                assert!(code.contains("if (!ClaimResult(requestId)) return true;"));
+                assert!(code.find("if (!ClaimResult(requestId))").unwrap()
+                    < code.find("Reply(platform, broadcast, message);").unwrap());
+            }
+            if matches!(action_name, "[ytm-rs] Now playing" | "[ytm-rs] Play / pause" | "[ytm-rs] Next" | "[ytm-rs] Set volume" | "[ytm-rs] Song Request") {
+                assert!(code.contains("if (!ClaimChatCommand("));
+            }
             assert!(!code.contains("__PAYLOAD__"));
             assert!(!code.contains("__NEEDS_VOLUME__"));
             assert!(!code.contains("__CHAT_FEEDBACK__"));

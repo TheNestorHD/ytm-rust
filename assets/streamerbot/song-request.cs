@@ -1,6 +1,7 @@
     public bool Execute()
     {
         if (!CommandAllowed()) return false;
+        if (!ClaimChatCommand("song")) return true;
         string query = Arg("rawInput");
         if (query == "") query = Arg("ytmRequestQuery");
         if (query.Length == 0 || query.Length > 300)

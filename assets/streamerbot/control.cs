@@ -1,6 +1,11 @@
     public bool Execute()
     {
-        if (__CHAT_FEEDBACK__ && !CommandAllowed()) return false;
+        if (__CHAT_FEEDBACK__)
+        {
+            if (!CommandAllowed()) return false;
+            string operation = __NEEDS_VOLUME__ ? "volume" : __TOGGLE_FEEDBACK__ ? "toggle" : "skip";
+            if (!ClaimChatCommand(operation)) return true;
+        }
         CPH.SetArgument("ytmCommandSent", false);
         int index;
         if (!Live(out index))

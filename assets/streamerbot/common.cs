@@ -3,6 +3,74 @@
     private const string ConnectedKey = "ytmConnected";
     private const string IndexKey = "ytmClientIndex";
     private const string ClientKey = "ytmClientId";
+    private const string SeenCommandsKey = "ytmSeenChatCommandsV1";
+    private const string SeenResultsKey = "ytmSeenResultsV1";
+    // CPHInline is compiled independently for each action. An interned monitor
+    // shares the critical section across those assemblies in the same process.
+    private static readonly object SeenGate = String.Intern("ytm-rs:seen-events:87e4a5d2:v1");
+    private const int SeenLimit = 2048;
+    private static readonly long SeenLifetime = TimeSpan.FromMinutes(10).Ticks;
+
+    private bool ClaimOnce(string cacheKey, string eventKey)
+    {
+        if (String.IsNullOrEmpty(eventKey)) return true;
+        lock (SeenGate)
+        {
+            long now = DateTime.UtcNow.Ticks;
+            JObject seen;
+            try
+            {
+                string saved = CPH.GetGlobalVar<string>(cacheKey, false);
+                seen = String.IsNullOrEmpty(saved) ? new JObject() : JObject.Parse(saved);
+            }
+            catch { seen = new JObject(); }
+            var expired = new List<string>();
+            foreach (var item in seen.Properties())
+            {
+                long expires;
+                if (!Int64.TryParse(item.Value.ToString(), out expires) || expires <= now)
+                    expired.Add(item.Name);
+            }
+            foreach (string key in expired) seen.Remove(key);
+            if (seen.Property(eventKey) != null) return false;
+            // Bound memory even if a busy stream runs thousands of commands.
+            while (seen.Count >= SeenLimit)
+            {
+                var first = seen.First as JProperty;
+                if (first == null) break;
+                first.Remove();
+            }
+            seen[eventKey] = now + SeenLifetime;
+            CPH.SetGlobalVar(cacheKey, seen.ToString(Newtonsoft.Json.Formatting.None), false);
+            return true;
+        }
+    }
+
+    // Deduplicate chat commands by the platform's actual message ID, not by
+    // command text, timestamp, or user. Separate legitimate messages can be identical.
+    private bool ClaimChatCommand(string operation)
+    {
+        string platform = Arg("commandSource").ToLowerInvariant();
+        if (!String.Equals(Arg("commandType"), "message", StringComparison.OrdinalIgnoreCase)
+            || (platform != "twitch" && platform != "youtube" && platform != "kick"))
+            return true;
+        string messageId = Arg("msgId");
+        if (messageId == "") messageId = Arg("messageId");
+        if (messageId == "" || messageId.Length > 512) return true;
+        // Include the operation, but not commandId/actionId: two imported
+        // copies of the same command may have different Streamer.bot IDs.
+        if (ClaimOnce(SeenCommandsKey, platform + ":" + operation + ":" + messageId)) return true;
+        CPH.LogDebug("ytm-rs: duplicate chat command ignored (" + platform + ", " + operation + ")");
+        return false;
+    }
+
+    private bool ClaimResult(string requestId)
+    {
+        if (requestId == "" || requestId.Length > 64) return false;
+        if (ClaimOnce(SeenResultsKey, requestId)) return true;
+        CPH.LogDebug("ytm-rs: duplicate result ignored " + requestId);
+        return false;
+    }
 
     private bool IsPlayerEndpoint(string value)
     {

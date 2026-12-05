@@ -4,7 +4,7 @@
 
 ## English
 
-The Streamer.bot Integration plugin connects ytm-rs to Twitch, YouTube and Kick through Streamer.bot. The experimental action package (1.2.0) includes **18 actions, five moderator chat commands, one preconfigured WebSocket client and its two event bindings**. It uses the existing Stream Deck server at `ws://127.0.0.1:26540`, without another listener or a separate service.
+The Streamer.bot Integration plugin connects ytm-rs to Twitch, YouTube and Kick through Streamer.bot. The experimental action package (1.2.1) includes **18 actions, five moderator chat commands, one preconfigured WebSocket client and its two event bindings**. It uses the existing Stream Deck server at `ws://127.0.0.1:26540`, without another listener or a separate service.
 
 ### Requirements
 
@@ -117,6 +117,7 @@ Results are sent only to the requesting WebSocket connection. A disconnected cli
 
 - Before upgrading, back up your existing ytm-rs actions, commands and WebSocket client. Reimport the sender and receiver actions together from the latest build. Review the preview, overwrite matching ytm-rs items and remove duplicate older commands or manual Send Message sub-actions. Do not overwrite unrelated actions.
 - **Minimum Version Required on 1.0.7:** regenerate the Import String using a build with the corrected version metadata. The earlier generated package was rejected even on 1.0.7. The native schema 24 export uses `exportedFrom: "1.0.7"`, top-level `minimumVersion: "1.0.0-alpha.1"`, and `meta.minimumVersion: null`. This metadata is not a guarantee of support for older versions.
+- **Duplicate chat replies or commands:** version 1.2.1 claims each chat message ID per platform and operation, and each correlated request ID once, using shared, non-persistent, bounded caches (10 minutes, up to 2048 entries each). Separate messages with identical text remain valid. If a trigger has no message ID, the command is not deduplicated by text. Reimport all ytm-rs actions and remove older duplicate receivers, triggers, commands or custom Send Message sub-actions; old copies without the guard can still reply. Look for `duplicate chat command ignored` and `duplicate result ignored` in the debug log. A custom Request result action should not also send the built-in response unless intentionally configured to do so.
 - **No response or stale state:** make sure the plugin and client are connected, both receiver/disconnect triggers point to ytm-rs, the commands are enabled with the correct Sources and permissions, and the platform accounts are connected. Check Streamer.bot's logs for `ytm-rs: request` and `ytm-rs: result`, including operation, request ID, platform and status.
 - **C# references:** select the correct installation folder, regenerate the import and use Find Refs / Save and Compile if needed. For older actions only, a reference-repair script is also available: export the ytm-rs group to the clipboard (keep a backup), then run the following command from the repository, replacing the example path:
 
@@ -137,7 +138,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
 
-Check the import preview, references, all five commands on each platform, moderator access, priority/FIFO requests and duplicates, reconnects, event deduplication, simultaneous Stream Deck/OBS/Remote Control use, and long-running resource consumption. Smooth volume was previously tested on Windows; the corrected 1.2.0 import and current runtime behavior still require confirmation. The upstream visual queue/protocol work ([issue #606](https://github.com/grapedjuice/ytm-rs/issues/606)) is separate.
+Check the import preview, references, all five commands on each platform, moderator access, priority/FIFO requests and duplicates, reconnects, event deduplication, simultaneous Stream Deck/OBS/Remote Control use, and long-running resource consumption. Smooth volume was previously tested on Windows; the corrected import and 1.2.1 duplicate guards and current runtime behavior still require confirmation. The upstream visual queue/protocol work ([issue #606](https://github.com/grapedjuice/ytm-rs/issues/606)) is separate.
 
 [Back to language selection](#streamerbot-integration--experimental)
 
@@ -145,7 +146,7 @@ Check the import preview, references, all five commands on each platform, modera
 
 ## Español
 
-El plugin Streamer.bot Integration conecta ytm-rs con Twitch, YouTube y Kick a través de Streamer.bot. El paquete experimental de acciones (1.2.0) incluye **18 acciones, cinco comandos para moderadores, un cliente WebSocket preconfigurado y sus dos triggers vinculados**. Utiliza el servidor de Stream Deck existente en `ws://127.0.0.1:26540`, sin abrir otro servidor ni requerir un servicio adicional.
+El plugin Streamer.bot Integration conecta ytm-rs con Twitch, YouTube y Kick a través de Streamer.bot. El paquete experimental de acciones (1.2.1) incluye **18 acciones, cinco comandos para moderadores, un cliente WebSocket preconfigurado y sus dos triggers vinculados**. Utiliza el servidor de Stream Deck existente en `ws://127.0.0.1:26540`, sin abrir otro servidor ni requerir un servicio adicional.
 
 ### Requisitos
 
@@ -258,6 +259,7 @@ Los resultados se envían únicamente a la conexión WebSocket que hizo la petic
 
 - Antes de actualizar, haz una copia de seguridad de las acciones, comandos y cliente WebSocket de ytm-rs existentes. Reimporta conjuntamente las acciones de envío y recepción desde la última compilación. Revisa la vista previa, sobrescribe los elementos correspondientes a ytm-rs y elimina los comandos antiguos duplicados o las subacciones manuales Send Message duplicadas. No sobrescribas acciones ajenas a la integración.
 - **Minimum Version Required en 1.0.7:** vuelve a generar el Import String con una compilación que incluya la corrección de metadatos. El paquete anterior era rechazado incluso en 1.0.7. La exportación nativa con esquema 24 usa `exportedFrom: "1.0.7"`, `minimumVersion: "1.0.0-alpha.1"` en la raíz y `meta.minimumVersion: null`. Estos metadatos no garantizan compatibilidad con versiones anteriores.
+- **Respuestas o comandos duplicados:** la versión 1.2.1 registra cada ID de mensaje de chat por plataforma y operación, y cada ID de petición correlacionada una sola vez, mediante cachés compartidas, no persistentes y limitadas (10 minutos, hasta 2048 entradas cada una). Los mensajes distintos con texto idéntico siguen siendo válidos. Si un trigger no tiene ID de mensaje, no se deduplica por texto. Reimporta todas las acciones ytm-rs y elimina receptores, triggers, comandos o subacciones Send Message antiguos duplicados; las copias antiguas sin esta protección aún pueden responder. Busca `duplicate chat command ignored` y `duplicate result ignored` en el log de depuración. Una acción personalizada de Request result no debería enviar además la respuesta incorporada salvo que se configure así intencionalmente.
 - **Sin respuesta o con estado desactualizado:** comprueba que el plugin y el cliente estén conectados, ambos triggers apunten a ytm-rs, los comandos estén habilitados con Sources y permisos correctos, y las cuentas de las plataformas estén conectadas. Consulta los logs de Streamer.bot buscando `ytm-rs: request` y `ytm-rs: result`, con operación, ID de solicitud, plataforma y estado.
 - **Referencias C#:** selecciona la carpeta de instalación correcta, vuelve a generar el Import String y usa Find Refs / Save and Compile si es necesario. Solo para acciones antiguas, también hay un script para reparar referencias: exporta el grupo ytm-rs al portapapeles (conserva una copia de seguridad) y ejecuta el siguiente comando desde el repositorio, sustituyendo la ruta de ejemplo:
 
@@ -278,7 +280,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
 
-Comprueba la vista previa, las referencias, los cinco comandos en cada plataforma, el acceso de moderadores, la prioridad/FIFO y los duplicados de las solicitudes, las reconexiones, la ausencia de eventos duplicados, el funcionamiento simultáneo de Stream Deck/OBS/Control remoto y el consumo de recursos a largo plazo. El volumen suave ya se probó anteriormente en Windows; la importación corregida de 1.2.0 y el funcionamiento actual todavía requieren confirmación. El trabajo del proyecto original sobre la cola visual y su protocolo ([issue #606](https://github.com/grapedjuice/ytm-rs/issues/606)) es independiente.
+Comprueba la vista previa, las referencias, los cinco comandos en cada plataforma, el acceso de moderadores, la prioridad/FIFO y los duplicados de las solicitudes, las reconexiones, la ausencia de eventos duplicados, el funcionamiento simultáneo de Stream Deck/OBS/Control remoto y el consumo de recursos a largo plazo. El volumen suave ya se probó anteriormente en Windows; la importación corregida, la protección contra duplicados de 1.2.1 y el funcionamiento actual todavía requieren confirmación. El trabajo del proyecto original sobre la cola visual y su protocolo ([issue #606](https://github.com/grapedjuice/ytm-rs/issues/606)) es independiente.
 
 [Volver a la selección de idioma](#streamerbot-integration--experimental)
 
