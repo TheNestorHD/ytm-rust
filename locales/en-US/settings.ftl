@@ -657,8 +657,12 @@ settings-lua-streamerbot-desc = Integrate events and controls through the local 
 settings-lua-streamerbot-permission = Enables the original Stream Deck WebSocket on 127.0.0.1 only. It has no authentication; other local programs can send commands.
 settings-lua-streamerbot-url = WebSocket address
 settings-lua-streamerbot-import = Streamer.bot actions
-settings-lua-streamerbot-import-desc = Experimental package for Streamer.bot 1.0 or later. Import actions, then configure the client and its triggers once.
+settings-lua-streamerbot-import-desc = Package for Streamer.bot 1.0 or later with local C# references and precompilation of every action.
 settings-lua-streamerbot-copy-import = Copy Import String
 settings-lua-streamerbot-copied = Copied to clipboard.
 settings-lua-streamerbot-setup = In Streamer.bot, add a WebSocket client with this address and automatic reconnect. Assign Message to [ytm-rs] Receive snapshot and Connection Closed to [ytm-rs] Disconnected. No automatic chat messages.
 settings-lua-streamerbot-help = View setup and variables
+
+settings-lua-streamerbot-folder = Streamer.bot installation folder
+settings-lua-streamerbot-folder-desc = Select the folder containing Newtonsoft.Json.dll. It is remembered for future exports.
+settings-lua-streamerbot-browse = Browse

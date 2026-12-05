@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::GzEncoder};
 use serde_json::{Value, json};
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 pub const URL: &str = "ws://127.0.0.1:26540";
 const COMMON: &str = include_str!("../../assets/streamerbot/common.cs");
@@ -23,7 +24,7 @@ fn id(n: usize) -> String {
     format!("87e4a5d2-1f80-4ab2-88c9-{n:012x}")
 }
 
-fn action(n: usize, name: &str, description: &str, body: &str, receiver: bool) -> Value {
+fn action(n: usize, name: &str, description: &str, body: &str, receiver: bool, references: &[String]) -> Value {
     json!({
         "id": id(100+n),
         "queue": null,
@@ -39,9 +40,9 @@ fn action(n: usize, name: &str, description: &str, body: &str, receiver: bool) -
         "subActions": [{
             "name": name,
             "description": description,
-            "references": ["Newtonsoft.Json.dll"],
+            "references": references,
             "byteCode": STANDARD.encode(source(body).as_bytes()),
-            "precompile": receiver,
+            "precompile": true,
             "delayStart": false,
             "saveResultToVariable": false,
             "saveToVariable": "",
@@ -64,11 +65,11 @@ fn control(payload: Value, needs_volume: bool) -> String {
         .replace("__NEEDS_VOLUME__", if needs_volume { "true" } else { "false" })
 }
 
-fn package() -> Value {
+fn package(references: &[String]) -> Value {
     let mut actions = vec![
-        action(0, "Receive snapshot", "Bind only the ytm-rs WebSocket Client Message trigger. Precompile on startup to register custom triggers.", RECEIVE, true),
-        action(1, "Disconnected", "Bind the ytm-rs WebSocket Client Connection Closed trigger.", DISCONNECTED, false),
-        action(2, "Now playing", "Populates ytmTitle, ytmArtist, ytmNowPlaying and other arguments for following sub-actions.", NOW_PLAYING, false),
+        action(0, "Receive snapshot", "Bind only the ytm-rs WebSocket Client Message trigger. Precompile on startup to register custom triggers.", RECEIVE, true, references),
+        action(1, "Disconnected", "Bind the ytm-rs WebSocket Client Connection Closed trigger.", DISCONNECTED, false, references),
+        action(2, "Now playing", "Populates ytmTitle, ytmArtist, ytmNowPlaying and other arguments for following sub-actions.", NOW_PLAYING, false, references),
     ];
     let controls = [
         ("Play / pause", json!({"cmd":"toggle"}), false),
@@ -90,13 +91,13 @@ fn package() -> Value {
         let description = if volume {
             "Set ytmVolumePercent (0-100) with a preceding Set Argument sub-action."
         } else { "Send an allowlisted command through the configured ytm-rs WebSocket client." };
-        actions.push(action(n+3, name, description, &control(payload, volume), false));
+        actions.push(action(n+3, name, description, &control(payload, volume), false, references));
     }
     json!({
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
             "author": "ytm-rs contributors",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "description": "Experimental actions. Add a WebSocket client for ws://127.0.0.1:26540 and bind Message/Connection Closed as documented.",
             "autoRunAction": null,
             "minimumVersion": "1.0.0"
@@ -115,11 +116,36 @@ fn package() -> Value {
     })
 }
 
+/// The exact reference set found by Streamer.bot 1.0.7's Find Refs on Windows.
+fn reference_paths(directory: &Path, windows: &Path) -> anyhow::Result<Vec<String>> {
+    anyhow::ensure!(directory.is_absolute() && windows.is_absolute(), "Select the absolute Streamer.bot installation folder");
+    let framework = windows.join("Microsoft.NET").join("Framework64").join("v4.0.30319");
+    let paths = [
+        directory.join("Newtonsoft.Json.dll"),
+        framework.join("mscorlib.dll"),
+        framework.join("System.dll"),
+    ];
+    paths.into_iter().map(|path| {
+        anyhow::ensure!(path.is_file(), "Required Streamer.bot C# reference not found: {}", path.display());
+        Ok(path.to_string_lossy().into_owned())
+    }).collect()
+}
+
+pub fn references(directory: &Path) -> anyhow::Result<Vec<String>> {
+    let windows = std::env::var_os("WINDIR").or_else(|| std::env::var_os("SystemRoot"))
+        .map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("The local Streamer.bot import requires Windows and .NET Framework 4.x"))?;
+    reference_paths(directory, &windows)
+}
+
 /// Streamer.bot's SBAE envelope: the four-byte magic, gzip JSON, then Base64.
-pub fn import_string() -> anyhow::Result<String> {
+fn encode_package(references: &[String]) -> anyhow::Result<String> {
     let mut encoder = GzEncoder::new(b"SBAE".to_vec(), Compression::default());
-    encoder.write_all(&serde_json::to_vec(&package())?)?;
+    encoder.write_all(&serde_json::to_vec(&package(references))?)?;
     Ok(STANDARD.encode(encoder.finish()?))
+}
+
+pub fn import_string(directory: &Path) -> anyhow::Result<String> {
+    encode_package(&references(directory)?)
 }
 
 #[cfg(test)]
@@ -129,15 +155,36 @@ mod tests {
     use std::{collections::HashSet, io::Read};
 
     #[test]
+    fn resolves_references_without_assuming_drive_or_install_folder() {
+        let root = std::env::temp_dir().join(format!("ytm-streamerbot-{}", uuid::Uuid::new_v4()));
+        let install = root.join("Streamer.bot custom");
+        let windows = root.join("Windows custom");
+        let framework = windows.join("Microsoft.NET").join("Framework64").join("v4.0.30319");
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(&framework).unwrap();
+        std::fs::write(install.join("Newtonsoft.Json.dll"), []).unwrap();
+        std::fs::write(framework.join("mscorlib.dll"), []).unwrap();
+        assert!(reference_paths(&install, &windows).is_err());
+        std::fs::write(framework.join("System.dll"), []).unwrap();
+        let refs = reference_paths(&install, &windows).unwrap();
+        assert_eq!(refs.len(), 3);
+        assert_eq!(Path::new(&refs[0]), install.join("Newtonsoft.Json.dll"));
+        assert_eq!(Path::new(&refs[1]), framework.join("mscorlib.dll"));
+        assert_eq!(Path::new(&refs[2]), framework.join("System.dll"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn export_envelope_round_trips_and_actions_have_unique_ids() {
-        let encoded = import_string().unwrap();
+        let references = vec![r"C:\Streamer.bot\Newtonsoft.Json.dll".to_owned(), r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscorlib.dll".to_owned(), r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll".to_owned()];
+        let encoded = encode_package(&references).unwrap();
         assert!(!encoded.contains('\n'));
         let bytes = STANDARD.decode(encoded).unwrap();
         assert_eq!(&bytes[..4], b"SBAE");
         let mut decoded = String::new();
         GzDecoder::new(&bytes[4..]).read_to_string(&mut decoded).unwrap();
         let result: Value = serde_json::from_str(&decoded).unwrap();
-        assert_eq!(result, package());
+        assert_eq!(result, package(&references));
         let actions = result["data"]["actions"].as_array().unwrap();
         assert_eq!(actions.len(), 17);
         assert!(result["data"]["websocketClients"].as_array().unwrap().is_empty());
@@ -147,6 +194,8 @@ mod tests {
             let sub = &a["subActions"][0];
             assert!(ids.insert(sub["id"].as_str().unwrap()));
             assert_eq!(sub["type"], 99999);
+            assert_eq!(sub["references"], json!(references));
+            assert_eq!(sub["precompile"], true);
             let code = String::from_utf8(STANDARD.decode(sub["byteCode"].as_str().unwrap()).unwrap()).unwrap();
             assert!(code.contains("class CPHInline"));
             assert!(!code.contains("__PAYLOAD__"));

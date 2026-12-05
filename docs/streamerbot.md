@@ -5,9 +5,9 @@ The plugin shares the original Stream Deck server at `ws://127.0.0.1:26540`. No 
 ## One-time setup (Streamer.bot 1.0+)
 
 1. In ytm-rs, stop any active Lua plugins, install Streamer.bot Integration from Manage plugins, then enable it. Re-enable the other desired plugins.
-2. Open the plugin page, click **Copy Import String**, then paste into Streamer.bot's Import dialog. Review and import the 17 actions grouped under ytm-rs. The export is based on schema 23 from the official Streamer.bot 1.0.1 documentation example. The package has not yet been tested in a running Streamer.bot installation.
+2. Open the plugin page, select the folder containing Streamer.bot's Newtonsoft.Json.dll, click **Copy Import String**, then paste into Streamer.bot's Import dialog. Review and import the 17 actions grouped under ytm-rs. The export is based on schema 23 from the official Streamer.bot 1.0.1 documentation example. The original package imported in Streamer.bot 1.0.7 and worked after Find Refs + Save and Compile. The updated reference-complete package still needs an import test.
 3. In Streamer.bot, create one WebSocket client under Servers/Clients > WebSocket Clients, named ytm-rs, URL `ws://127.0.0.1:26540`, auto-connect and reconnect enabled. Do not use a browser or a separate server.
-4. On **[ytm-rs] Receive snapshot**, add the **WebSocket Client Message** trigger, selecting the ytm-rs client (not Any). The action also checks wsUrl, wsId and wsIdx. Its Execute C# Code sub-action precompiles on startup to register the custom triggers. If the C# editor needs to resolve Newtonsoft.Json.dll, use Find Refs and Save and Compile.
+4. On **[ytm-rs] Receive snapshot**, add the **WebSocket Client Message** trigger, selecting the ytm-rs client (not Any). The action also checks wsUrl, wsId and wsIdx. All imported Execute C# Code sub-actions request precompilation. The receiver registers custom triggers. If the editor still needs to resolve a reference, use Find Refs and Save and Compile.
 5. On **[ytm-rs] Disconnected**, add **WebSocket Client Connection Closed**, selecting the same client. Connect/reconnect the client. Its first snapshot establishes the baseline.
 6. Test Now playing and Next in Streamer.bot before linking controls to commands, channel points or hotkeys. Do not expose playback controls to untrusted chat users. If the native client list is reordered, reconnect the ytm-rs client to refresh the documented wsIdx.
 
@@ -42,3 +42,7 @@ References:
 - https://docs.streamer.bot/api/csharp/methods/core/triggers/register-custom-trigger
 - https://docs.streamer.bot/api/csharp/methods/core/triggers/trigger-code-event
 - https://github.com/Streamerbot/docs/blob/25fcaebc801d3ca2d3a1b9132abdd821feef713e/streamerbot/3.api/1.sub-actions/core/commands/get-commands.md (schema reference only; no example actions copied)
+
+## Repair existing actions without rebuilding ytm-rs
+
+On Windows, export only the ytm-rs action group in Streamer.bot, including its existing triggers and commands. Keep an original export file as a backup. Export to Clipboard, then from this repository run `powershell -NoProfile -File .\\tools\\Repair-StreamerBotExport.ps1 -StreamerBotDirectory 'D:\\Streamer.bot'` (substitute the actual folder). The script checks the three references, patches only the original ytm-rs C# sub-actions and writes the repaired import string to the clipboard. It never reads or edits Streamer.bot application data. Review the import preview, overwrite the matching ytm-rs actions only, and check that their trigger bindings remain correct. The import schema can differ across releases; if the repair refuses the input or the preview is unexpected, retain the original actions and use Find Refs + Save and Compile. This script has not been executed in the user's Windows environment.

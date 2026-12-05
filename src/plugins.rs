@@ -213,6 +213,7 @@ pub struct Row {
     pub settings: Vec<(Setting, String)>,
     pub lyric_advance_ms: Option<i32>,
     pub web_pairing: Option<WebPairing>,
+    pub streamerbot_dir: Option<String>,
     pub history: Vec<String>,
     pub copies: Vec<(String, String)>,
 }
@@ -371,6 +372,14 @@ impl Manager {
         {
             self.prefs.entry(id.to_owned()).or_default().settings.insert(key.to_owned(), value);
         }
+    }
+
+    /// Host-owned installation path, available for existing installed manifests.
+    pub fn set_streamerbot_dir(&mut self, id: &str, directory: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(self.entries.iter().any(|e| e.manifest.id == id && e.manifest.has("streamerbot")), "Streamer.bot plugin not found");
+        streamerbot::references(directory)?;
+        self.prefs.entry(id.to_owned()).or_default().streamerbot_dir = Some(directory.to_string_lossy().into_owned());
+        Ok(())
     }
 
     /// Host-managed live setting. Independent of Lua's startup-only settings and
@@ -578,6 +587,7 @@ impl Manager {
                 settings: e.manifest.settings.iter().map(|s| (s.clone(), self.prefs.get(&e.manifest.id).map_or_else(|| s.default.clone(), |p| p.value(s)))).collect(),
                 lyric_advance_ms: e.manifest.has("obs_overlay").then(|| overlay::lyric_advance_ms(self.prefs.get(&e.manifest.id))),
                 web_pairing: w.filter(|w| w.accepting()).and_then(|w| w.web_remote.as_ref()).and_then(|r| r.pairing()),
+                streamerbot_dir: self.prefs.get(&e.manifest.id).and_then(|p| p.streamerbot_dir.clone()),
                 history: report.history.into_iter().collect(),
                 copies: report.copies.into_iter().collect(),
             }

@@ -3727,10 +3727,27 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
                         app.toast(tr!("settings-lua-streamerbot-copied"));
                     }
                 });
+                let mut directory = row.streamerbot_dir.as_deref().map(std::path::PathBuf::from);
+                divider(ui);
+                setting_row(ui, tr!("settings-lua-streamerbot-folder"), Some(row.streamerbot_dir.as_deref().unwrap_or(tr!("settings-lua-streamerbot-folder-desc"))), |ui| {
+                    if pill(ui, tr!("settings-lua-streamerbot-browse"), None, false).clicked() {
+                        let mut dialog = rfd::FileDialog::new().set_title(tr!("settings-lua-streamerbot-folder"));
+                        if let Some(dir) = &directory { dialog = dialog.set_directory(dir); }
+                        if let Some(selected) = dialog.pick_folder() {
+                            match app.plugins.set_streamerbot_dir(&row.id, &selected) {
+                                Ok(()) => { directory = Some(selected); ui.ctx().request_repaint(); }
+                                Err(e) => app.toast(e.to_string()),
+                            }
+                        }
+                    }
+                });
                 divider(ui);
                 setting_row(ui, tr!("settings-lua-streamerbot-import"), Some(tr!("settings-lua-streamerbot-import-desc")), |ui| {
                     if pill(ui, tr!("settings-lua-streamerbot-copy-import"), None, false).clicked() {
-                        match crate::plugins::streamerbot::import_string() {
+                        let selected = directory.clone().or_else(|| rfd::FileDialog::new().set_title(tr!("settings-lua-streamerbot-folder")).pick_folder());
+                        let Some(selected) = selected else { return; };
+                        match app.plugins.set_streamerbot_dir(&row.id, &selected)
+                            .and_then(|()| crate::plugins::streamerbot::import_string(&selected)) {
                             Ok(code) => {
                                 ui.ctx().copy_text(code);
                                 app.toast(tr!("settings-lua-streamerbot-copied"));

@@ -50,6 +50,7 @@ pub struct PluginPrefs {
     pub storage: BTreeMap<String, String>,
     pub overlay_token: Option<String>,
     pub overlay_lyric_advance_ms: Option<i32>,
+    pub streamerbot_dir: Option<String>,
 }
 
 impl PluginPrefs {
