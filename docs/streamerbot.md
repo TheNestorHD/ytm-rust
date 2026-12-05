@@ -1,77 +1,294 @@
 # Streamer.bot Integration — experimental
 
-The plugin shares the original Stream Deck server at `ws://127.0.0.1:26540`. No additional listener, new dependencies, browser access, LAN exposure or breaking changes to the original remote protocol. Interactive requests opt into additional request/reply frames. The plugin's permission keeps that listener enabled independently of Settings > Connections > Stream Deck; either may keep the listener alive. Disable both to stop it. The upstream listener is unauthenticated, loopback-only and rejects browser Origin headers. Other local programs can control the player.
+[English](#english) · [Español](#español)
 
-## One-time setup (Streamer.bot 1.0.7+)
+## English
 
-1. In ytm-rs, install Streamer.bot Integration from Manage plugins and enable it.
-2. Open the plugin page, select the folder containing Streamer.bot's Newtonsoft.Json.dll, click **Copy Import String**, then paste into Streamer.bot's Import dialog. Back up existing ytm-rs actions/commands before upgrading. Review the 18 actions, five commands, one WebSocket client and both client trigger bindings.
-3. Import or overwrite the matching ytm-rs items; the client and trigger IDs are stable and the client is preconfigured for `ws://127.0.0.1:26540`. In Servers/Clients > WebSocket Clients, connect **ytm-rs**. Automatic reconnection is on (30-second retry); auto-connect at Streamer.bot startup is off by default and can be enabled there.
-4. In Commands, verify the five commands are enabled (Streamer.bot may disable imported commands for safety), Allow / Moderators, and only Twitch Message, YouTube Message and Kick Message. Verify the imported Message and Connection Closed triggers are bound to that client, not Any. No manual client creation or trigger configuration should be necessary.
-5. Test !np, !pp, !skip, !vol and !sr. The first valid snapshot establishes the baseline; all C# sub-actions request precompilation. If the editor still needs to resolve references, use Find Refs and Save and Compile. If the native client list is reordered, reconnect the client to refresh wsIdx.
+The Streamer.bot Integration plugin connects ytm-rs to Twitch, YouTube and Kick through Streamer.bot. The experimental action package (1.2.0) includes **18 actions, five moderator chat commands, one preconfigured WebSocket client and its two event bindings**. It uses the existing Stream Deck server at `ws://127.0.0.1:26540`, without another listener or a separate service.
 
-The schema 24 client and trigger fields and exact source mask come from a real Streamer.bot 1.0.7 export. The newly generated package still needs a runtime import test. Paid redemptions remain configured by the streamer; never expose playback controls to untrusted chat users.
+### Requirements
 
-## Events
+- A ytm-rs build containing this plugin and the corrected Import String generator.
+- Streamer.bot 1.0.7 is the target for testing; compatibility with other versions has not been verified.
+- A Streamer.bot installation with `Newtonsoft.Json.dll` and the Windows .NET Framework 4.x references used by the C# actions.
+- The relevant streaming accounts connected in Streamer.bot if you want chat replies.
 
-Custom triggers under Custom > ytm-rs:
-- Connected / initial state: first valid frame after connecting.
-- Track changed: title/artist/album identity changes and the new track exists.
-- Playback changed: the native playing flag changes.
-- Disconnected: the selected client closes.
+### First-time setup
 
-The original socket sends snapshots, including position changes each second. Only transitions trigger events; ordinary progress updates refresh the non-persisted snapshot. The first snapshot does not pretend a track just changed. The native wire format has no track ID, explicit buffering/paused distinction or track-start event: identical metadata and repeat-one cannot reliably be detected as new tracks. A false playing flag means not playing (possibly buffering), not a confirmed pause. Legacy controls report a send, not confirmed execution. The interactive request operations add correlated results without changing the old snapshots or the queue UI (issue #606).
+1. Open ytm-rs, go to Settings and Manage plugins, install **Streamer.bot Integration** if it is not already installed, and enable it. Grant its WebSocket permission.
+2. Open the plugin's settings and select the Streamer.bot installation folder (the one containing `Newtonsoft.Json.dll`).
+3. Click **Copy Import String** in ytm-rs.
+4. Open **Import** in Streamer.bot, paste the string, and review the import preview. Import the ytm-rs actions, commands and WebSocket client together.
+5. In Streamer.bot, go to **Servers/Clients > WebSocket Clients** and connect **ytm-rs**. The package already contains the address and both trigger bindings; you do not need to create them manually.
+6. In **Commands**, check that the five ytm-rs commands are enabled. Streamer.bot may disable imported commands for safety. Verify **Allow / Moderators** and that Sources contains only **Twitch Message**, **YouTube Message** and **Kick Message**.
+7. Start playing a song and test `!np`, `!pp`, `!skip`, `!vol 50` and `!sr <song>` from a moderator account in the connected chat.
 
-## Arguments
+The first valid player snapshot establishes the connection baseline. If a C# reference is unresolved, open the affected Execute C# Code sub-action and use **Find Refs**, then **Save and Compile**.
 
-Both event actions and [ytm-rs] Now playing populate:
-`ytmConnected`, `ytmHasTrack`, `ytmTitle`, `ytmArtist`, `ytmAlbum`, `ytmCoverUrl`, `ytmNowPlaying`, `ytmPlaying`, `ytmState` (playing/not_playing/idle/disconnected), `ytmPosition` and `ytmDuration` (seconds), `ytmVolume` (0-100), `ytmLiked`, `ytmShuffle`, `ytmRepeat`.
+#### Included WebSocket configuration
 
-The default !np command responds to the originating chat automatically. Now playing also fills the arguments for subsequent sub-actions. Remove older duplicate Send Message sub-actions when upgrading.
+| Setting | Value |
+| --- | --- |
+| Name | ytm-rs |
+| Endpoint | `ws://127.0.0.1:26540` |
+| Connect automatically at startup | Off by default; optional |
+| Reconnect on disconnect | On |
+| Retry interval | 30 seconds |
+| WebSocket Client Message | `[ytm-rs] Receive snapshot` |
+| WebSocket Client Connection Closed | `[ytm-rs] Disconnected` |
 
-The control actions are Play / pause, Next, Previous, Volume up/down, Set volume (accepts `ytmVolumePercent` as an integer or numeric string, or the chat command's `rawInput`/`input0`, from 0 to 100; e.g. `!vol 50` after creating that command trigger), Toggle like, Like, Unlike, Toggle shuffle and Repeat cycle/off/all/one. They use the Streamer.bot native WebsocketSend method and the last validated client's index. The argument ytmCommandSent means the send call was made without an exception, not that playback changed.
+Both triggers must point to the included ytm-rs client, not **Any**. The plugin keeps the local Stream Deck listener enabled independently of Settings > Connections > Stream Deck; turn both off to stop it.
 
-## Validation
+**Security:** the original WebSocket is unauthenticated, loopback-only, and rejects browser Origin headers. Other local applications can send commands. Do not expose the listener to the LAN or internet.
 
-The C# source is included in assets/streamerbot. The Rust test checks the export envelope, round-trip JSON and IDs; run cargo test --locked plugins::streamerbot. Build cargo build --release --locked. Verify the import preview, C# references, client connection/reconnection, change-track, play/not-playing deduplication, all controls, globals after disconnect, simultaneous Stream Deck/OBS/Remote Control, and resource usage. No Windows or Streamer.bot runtime test has been performed for this revision. The original visual queue work and upstream issue #606 remain separate. Song Requests use the native queue with a priority FIFO block after the current track.
+### Default chat commands
 
-References:
-- https://docs.streamer.bot/guide/core/import-export
-- https://docs.streamer.bot/api/triggers/core/websocket/client/websocket-client-message
-- https://docs.streamer.bot/api/csharp/methods/core/triggers/register-custom-trigger
-- https://docs.streamer.bot/api/csharp/methods/core/triggers/trigger-code-event
-- https://github.com/Streamerbot/docs/blob/25fcaebc801d3ca2d3a1b9132abdd821feef713e/streamerbot/3.api/1.sub-actions/core/commands/get-commands.md (schema reference only; no example actions copied)
+All five commands are intended for moderators (and the broadcaster) in Twitch, YouTube and Kick message chats. The import uses Streamer.bot's Allow / Moderators group and the C# actions additionally check the native platform role for ordinary chat commands. Other actions have no default chat command.
 
-## Repair existing actions without rebuilding ytm-rs
+| Command | Action | Expected feedback |
+| --- | --- | --- |
+| `!np` | Now playing | Current track, artist and playback state, queried directly from ytm-rs |
+| `!pp` | Play / pause | Paused or resumed, after observing the change |
+| `!skip` | Next | Skipped to the next queue entry, or no next song |
+| `!vol <0-100>` | Set volume | Confirmed volume percentage |
+| `!sr <name or link>` | Song Request | Queued track or rejection reason |
 
-On Windows, export only the ytm-rs action group in Streamer.bot, including its existing triggers and commands. Keep an original export file as a backup. Export to Clipboard, then from this repository run `powershell -NoProfile -File .\\tools\\Repair-StreamerBotExport.ps1 -StreamerBotDirectory 'D:\\Streamer.bot'` (substitute the actual folder). The script checks the three references, patches only the original ytm-rs C# sub-actions and writes the repaired import string to the clipboard. It never reads or edits Streamer.bot application data. Review the import preview, overwrite the matching ytm-rs actions only, and check that their trigger bindings remain correct. The import schema can differ across releases; if the repair refuses the input or the preview is unexpected, retain the original actions and use Find Refs + Save and Compile. This script has not been executed in the user's Windows environment.
+Replies are sent to the originating platform using the bot account with broadcaster fallback. The current experimental C# package sends its built-in chat replies in **Spanish**, even when the ytm-rs interface is in English. For example, `!pp` replies “La música se pausó.” or “La música se reanudó.” The result event and its arguments can be used to build custom messages.
 
-### Volume command (1.0.2)
+The chat version of `!np` uses a correlated request for a fresh state, rather than the cached Streamer.bot snapshot. For non-chat automation, **Now playing** still provides the latest cached snapshot synchronously to subsequent sub-actions. `!pp`, `!skip` and `!vol` report the result through the receiver; `ytmCommandSent` alone is not confirmation of a playback change.
 
-Bind [ytm-rs] Set volume to a command such as `!vol`. `!vol 50` sends 0.5, `!vol 0` mutes and `!vol 100` sets maximum volume. Empty, non-integer or out-of-range values are rejected. For action-to-action automation, explicitly set `ytmVolumePercent`; it takes precedence over chat input. No extra Set Argument step is required for chat commands. The legacy non-chat path reports `ytmCommandSent`; a chat command also receives confirmed result feedback.
+Volume accepts an integer from 0 to 100. For example, `!vol 0` mutes and `!vol 100` sets maximum volume. Absolute Stream Deck/Streamer.bot volume changes glide to the target in approximately one second using the existing audio thread. Manual slider changes, keyboard/wheel steps and browser remote volume remain immediate and cancel the glide. This is not a hearing-protection limiter.
 
-### Smooth remote volume
+For action-to-action automation, set `ytmVolumePercent` explicitly; it takes precedence over `rawInput` and `input0`. No additional Set Argument step is required for the imported chat command.
 
-Absolute `set_volume` commands on the shared native Stream Deck/Streamer.bot WebSocket glide to the requested slider level in approximately one second. The existing audio thread performs the change, waking briefly only during the glide (20 ms for local output; 100 ms for network speakers). No new threads or repeated WebSocket commands. The native slider, keyboard/wheel volume steps and browser remote volume remain immediate and cancel a glide. A new absolute command retargets from the current level; switching the active output volume domain cancels it. The player's existing volume curve, normalization, crossfade and sleep gain still apply. A stalled audio thread may extend the glide instead of making a large catch-up jump. Network speaker response times are receiver-dependent. This is not a hearing protection limiter. The existing import string/protocol remains compatible. Tests cover monotonic ramp, exact final volume, retargeting, manual cancellation and stalls; the user confirmed the smooth volume build on Windows.
+### Song Requests and redemptions
 
-## Song Requests and default chat commands
+Use `!sr` followed by a song name or a supported YouTube/YouTube Music song link. Requests use the player's native search and queue; arbitrary URLs are not fetched.
 
-The package adds !np, !pp, !skip, !vol and !sr, linked to their five actions. All use Streamer.bot's Allow / Moderators group and additionally check the native isModerator flag or broadcaster user ID at runtime for ordinary chat commands. No command is assigned to the other actions. Streamer.bot may disable imported commands for safety; inspect and enable the five in Commands. The schema 24 export uses source mask 2098177 (0x200401), obtained from a real 1.0.7 command configured with only Twitch Message, YouTube Message and Kick Message. The C# guard also rejects non-message sources and other platforms.
+Accepted requests go in a priority block immediately after the current song and before the ordinary playlist. Multiple accepted requests are processed in arrival order (FIFO), not reversed or appended to the end.
 
-For canjes/donations bind the event to Song Request; rawInput is preferred, ytmRequestQuery is a fallback. The event's userName/user and commandSource/userType determine the chat, with ytmRequestPlatform optionally provided for external events. Set broadcast.id or broadcastId for a specific YouTube broadcast; otherwise the latest monitored broadcast is used. Commands use the bot account with broadcaster fallback. A custom event with no platform logs the result rather than broadcasting to all chats.
+Example: Current song → Request A → Request B → Original next song.
 
-The player resolves YouTube song links with the native API or searches songs/videos, then validates the exact ID against the current track, upcoming queue entries and recently played history. History is session-local (not saved across restarts), tracks actual playback including manual selections, and is retained for up to 60 minutes. Plugin settings enable/disable requests and the three duplicate checks; recent defaults to 15 minutes. Native explicit-song filtering still applies. Guest jams cannot enqueue or toggle playback. All search results are revalidated on the UI thread before insertion into the priority block after the current song. Concurrent lookups are bounded to 8; queue additions are processed in request arrival order. No arbitrary URLs are fetched. Existing queue UI is unchanged.
+In the plugin settings, you can enable or disable song requests and independently block the current song, songs already waiting in the queue and recently played songs. The repeat-protection interval defaults to 15 minutes and can be set from 1 to 60 minutes. History is session-local, is retained for up to 60 minutes and includes manually played tracks. Native explicit-song filtering still applies. Guest jams cannot use the local enqueue, toggle or skip operations; native queue editing and repeat/shuffle behavior remain in effect.
 
-New opt-in ytm_request frames carry a request ID and reply only to the originating socket. Existing Stream Deck snapshots/commands are unchanged. !pp reports the actual observed playback state, !vol reports the actual target slider level, and !sr reports queue insertion or the rejection reason. The receiver publishes the custom trigger ytm.request_result with ytmRequestId, ytmRequestStatus, ytmRequestTitle, ytmRequestArtist, ytmRequestVideoId, ytmRequestUrl, ytmRequestDuration, ytmRequestPlatform, ytmRequestUser and ytmReply. A socket that disconnects before a result may not receive a reply. Back up existing actions and commands before reimport: overwriting can replace manually configured WebSocket triggers and chat sub-actions. The imported receiver and disconnect triggers are now included; verify their client binding and remove duplicates of older manually-created commands.
+For channel-point redemptions, donations or other authorized automation, bind the event to **[ytm-rs] Song Request**. Configure eligibility, costs and permissions in Streamer.bot; the import does not create paid redemptions. The action prefers `rawInput` and falls back to `ytmRequestQuery` (up to 300 characters). The originating user is taken from `userName` or `user`; the platform is resolved from `commandSource`, then `ytmRequestPlatform`, then `userType`. Set `ytmRequestPlatform` to `twitch`, `youtube` or `kick` for custom events where necessary. For YouTube, supply `broadcast.id` or `broadcastId` to select a specific broadcast; otherwise the latest monitored broadcast is used. An event without a recognized platform logs the reply rather than posting to all chats.
 
-The package and Rust changes require compilation and integration testing in Streamer.bot 1.0.7; the flag mapping and client schema are grounded in the supplied native export.
+### Actions and events
 
-Schema reference for command permissions and trigger bindings: https://github.com/Streamerbot/docs/blob/25fcaebc801d3ca2d3a1b9132abdd821feef713e/streamerbot/4.examples/quotes-commands.md (schema only). The chat guard deliberately only applies to the five actions with default chat commands; actions without a default command retain their prior behavior.
+The package contains the receiver, disconnect handler, Now playing and Song Request, plus Play / pause, Next, Previous, Volume up/down, Set volume, Toggle like, Like, Unlike, Toggle shuffle and Cycle repeat / Repeat off / Repeat all / Repeat one.
 
-## Follow-up test build (1.2.0)
+Custom triggers appear under **Custom > ytm-rs**:
 
-The five default commands include !skip. Chat !np sends a correlated now request to the player rather than using Streamer.bot's cached snapshot. A non-chat Now playing invocation still returns the most recent snapshot synchronously. !skip reports a change to the next queue entry, or reports that no next song exists. The receiver normalizes native argument types and accepts correlated results from the validated local endpoint even when a cached client ID is outdated. Debug logging includes request ID, operation, status and platform. Song requests use the next-song priority block in FIFO order; normal playlist entries remain behind that block. Native repeat/shuffle and manual queue editing still apply. The client, Message/Closed trigger bindings and exact source mask are included using the native schema 24 export. Reimport both sending and receiving actions together. Windows runtime verification remains required.
+| Trigger | Identifier | When it fires |
+| --- | --- | --- |
+| Connected / initial state | `ytm.connected` | First valid snapshot after connection |
+| Track changed | `ytm.track_changed` | Track metadata changes and a track exists |
+| Playback changed | `ytm.playback_changed` | Native playing flag changes |
+| Disconnected | `ytm.disconnected` | Selected client closes |
+| Request result | `ytm.request_result` | A correlated request result arrives |
 
-### Import compatibility metadata
+The original Stream Deck snapshots are unchanged. Position-only updates do not trigger playback or track changes. The snapshot protocol does not distinguish buffering from pause, identify tracks by ID, or reliably detect repeat-one as a new track; a false playing flag means not playing, possibly buffering. A fresh chat Now playing result includes an explicit state.
 
-A native Streamer.bot 1.0.7 export uses schema 24, `exportedFrom: "1.0.7"`, top-level `minimumVersion: "1.0.0-alpha.1"` and `meta.minimumVersion: null`. Preserve these exact values: an explicit 1.0.7 minimum in both locations caused the 1.0.7 importer to reject the package. The metadata is not a claim of tested support for older versions; runtime validation targets 1.0.7.
+#### Snapshot arguments
+
+The connection, track and playback events, disconnect action and non-chat Now playing action provide:
+
+| Arguments | Meaning |
+| --- | --- |
+| `ytmConnected`, `ytmHasTrack` | Connection and track availability |
+| `ytmTitle`, `ytmArtist`, `ytmAlbum`, `ytmCoverUrl`, `ytmNowPlaying` | Track metadata |
+| `ytmPlaying`, `ytmState` | Playback flag and state (playing/not_playing/idle/disconnected for snapshots) |
+| `ytmPosition`, `ytmDuration` | Seconds |
+| `ytmVolume` | Percentage (0–100) |
+| `ytmLiked`, `ytmShuffle`, `ytmRepeat` | Like, shuffle and repeat state |
+
+#### Request result arguments
+
+Use **Request result** for asynchronous replies and custom follow-up actions:
+
+- `ytmRequestId`, `ytmRequestOperation`, `ytmRequestStatus`
+- `ytmRequestPlatform`, `ytmRequestUser`
+- `ytmRequestTitle`, `ytmRequestArtist`, `ytmRequestVideoId`, `ytmRequestUrl`, `ytmRequestDuration` (seconds)
+- `ytmReply`: the prepared response.
+
+Results are sent only to the requesting WebSocket connection. A disconnected client may miss an outstanding result. Legacy controls use the last validated client index with Streamer.bot's `WebsocketSend`; if the client list is reordered, reconnect ytm-rs to refresh the index.
+
+### Updating or troubleshooting
+
+- Before upgrading, back up your existing ytm-rs actions, commands and WebSocket client. Reimport the sender and receiver actions together from the latest build. Review the preview, overwrite matching ytm-rs items and remove duplicate older commands or manual Send Message sub-actions. Do not overwrite unrelated actions.
+- **Minimum Version Required on 1.0.7:** regenerate the Import String using a build with the corrected version metadata. The earlier generated package was rejected even on 1.0.7. The native schema 24 export uses `exportedFrom: "1.0.7"`, top-level `minimumVersion: "1.0.0-alpha.1"`, and `meta.minimumVersion: null`. This metadata is not a guarantee of support for older versions.
+- **No response or stale state:** make sure the plugin and client are connected, both receiver/disconnect triggers point to ytm-rs, the commands are enabled with the correct Sources and permissions, and the platform accounts are connected. Check Streamer.bot's logs for `ytm-rs: request` and `ytm-rs: result`, including operation, request ID, platform and status.
+- **C# references:** select the correct installation folder, regenerate the import and use Find Refs / Save and Compile if needed. For older actions only, a reference-repair script is also available: export the ytm-rs group to the clipboard (keep a backup), then run the following command from the repository, replacing the example path:
+
+```powershell
+powershell -NoProfile -File .\tools\Repair-StreamerBotExport.ps1 -StreamerBotDirectory 'D:\Streamer.bot'
+```
+
+The script updates the three references and precompilation in the exported C# actions and places the repaired export on the clipboard. It does not edit Streamer.bot's application data or upgrade an older action package to the latest feature set. Review the import before replacing anything.
+
+### Developer validation
+
+The C# sources are in [assets/streamerbot](../assets/streamerbot), and the Rust package generator is in [src/plugins/streamerbot.rs](../src/plugins/streamerbot.rs). The exact command source mask (2098177 / 0x200401), client fields and trigger types come from a native Streamer.bot 1.0.7 export.
+
+```powershell
+cargo test --locked plugins::streamerbot
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
+```
+
+Check the import preview, references, all five commands on each platform, moderator access, priority/FIFO requests and duplicates, reconnects, event deduplication, simultaneous Stream Deck/OBS/Remote Control use, and long-running resource consumption. Smooth volume was previously tested on Windows; the corrected 1.2.0 import and current runtime behavior still require confirmation. The upstream visual queue/protocol work ([issue #606](https://github.com/grapedjuice/ytm-rs/issues/606)) is separate.
+
+[Back to language selection](#streamerbot-integration--experimental)
+
+---
+
+## Español
+
+El plugin Streamer.bot Integration conecta ytm-rs con Twitch, YouTube y Kick a través de Streamer.bot. El paquete experimental de acciones (1.2.0) incluye **18 acciones, cinco comandos para moderadores, un cliente WebSocket preconfigurado y sus dos triggers vinculados**. Utiliza el servidor de Stream Deck existente en `ws://127.0.0.1:26540`, sin abrir otro servidor ni requerir un servicio adicional.
+
+### Requisitos
+
+- Una compilación de ytm-rs que incluya este plugin y el generador de Import String corregido.
+- Streamer.bot 1.0.7 es la versión objetivo de las pruebas; no se ha verificado la compatibilidad con otras versiones.
+- Una instalación de Streamer.bot con `Newtonsoft.Json.dll` y las referencias de .NET Framework 4.x de Windows que utilizan las acciones C#.
+- Las cuentas de las plataformas correspondientes conectadas en Streamer.bot si se desea responder en sus chats.
+
+### Configuración inicial
+
+1. Abre ytm-rs, entra en Ajustes y en Administrar plugins, instala **Streamer.bot Integration** si aún no está instalado y actívalo. Concede el permiso de WebSocket.
+2. Abre los ajustes del plugin y selecciona la carpeta de instalación de Streamer.bot (la que contiene `Newtonsoft.Json.dll`).
+3. Pulsa **Copiar Import String** en ytm-rs.
+4. Abre **Import** en Streamer.bot, pega la cadena y revisa la vista previa. Importa conjuntamente las acciones, los comandos y el cliente WebSocket de ytm-rs.
+5. En Streamer.bot, entra en **Servers/Clients > WebSocket Clients** y conecta **ytm-rs**. El paquete ya incluye la dirección y ambos triggers vinculados; no es necesario crearlos manualmente.
+6. En **Commands**, comprueba que los cinco comandos de ytm-rs estén habilitados. Streamer.bot puede deshabilitar los comandos importados por seguridad. Verifica **Allow / Moderators** y que en Sources estén seleccionados únicamente **Twitch Message**, **YouTube Message** y **Kick Message**.
+7. Reproduce una canción y prueba `!np`, `!pp`, `!skip`, `!vol 50` y `!sr <canción>` desde una cuenta de moderador en el chat conectado.
+
+El primer estado válido del reproductor establece la referencia de conexión. Si alguna referencia C# no se resuelve, abre la subacción Execute C# Code afectada y utiliza **Find Refs** y luego **Save and Compile**.
+
+#### Configuración WebSocket incluida
+
+| Ajuste | Valor |
+| --- | --- |
+| Nombre | ytm-rs |
+| Dirección | `ws://127.0.0.1:26540` |
+| Conectar automáticamente al iniciar | Desactivado por defecto; opcional |
+| Reconexión al desconectarse | Activada |
+| Intervalo de reconexión | 30 segundos |
+| WebSocket Client Message | `[ytm-rs] Receive snapshot` |
+| WebSocket Client Connection Closed | `[ytm-rs] Disconnected` |
+
+Ambos triggers deben apuntar al cliente ytm-rs incluido, no a **Any**. El plugin mantiene activo el servidor local de Stream Deck independientemente del ajuste de Conexiones > Stream Deck; desactiva ambos para detenerlo.
+
+**Seguridad:** el WebSocket original no tiene autenticación, solo escucha en la interfaz local y rechaza los encabezados Origin de navegadores. Otras aplicaciones locales pueden enviar comandos. No expongas el servidor a la LAN ni a internet.
+
+### Comandos de chat predeterminados
+
+Los cinco comandos están destinados a moderadores (y al propietario del canal) en los chats de Twitch, YouTube y Kick. La importación utiliza el grupo Allow / Moderators de Streamer.bot y las acciones C# comprueban adicionalmente el rol de la plataforma para comandos de chat normales. Las demás acciones no tienen comando predeterminado.
+
+| Comando | Acción | Respuesta esperada |
+| --- | --- | --- |
+| `!np` | Now playing | Canción, artista y estado actual, consultados directamente a ytm-rs |
+| `!pp` | Play / pause | La música se pausó o se reanudó, tras observar el cambio |
+| `!skip` | Next | Se saltó a la siguiente canción, o no hay siguiente canción |
+| `!vol <0-100>` | Set volume | Porcentaje de volumen confirmado |
+| `!sr <nombre o enlace>` | Song Request | Canción agregada o motivo del rechazo |
+
+Las respuestas se envían al chat de origen mediante la cuenta del bot, con la del propietario del canal como alternativa. El paquete C# experimental actual responde en **español**, incluso si la interfaz de ytm-rs está en inglés. Por ejemplo, `!pp` responde «La música se pausó.» o «La música se reanudó.». El evento de resultado y sus argumentos permiten crear mensajes personalizados.
+
+La versión de chat de `!np` solicita el estado actual al reproductor mediante una petición correlacionada, en lugar de reutilizar el último estado almacenado en Streamer.bot. Para automatizaciones que no sean de chat, **Now playing** sigue proporcionando de forma síncrona el último estado almacenado a las subacciones siguientes. `!pp`, `!skip` y `!vol` informan del resultado a través del receptor; `ytmCommandSent` por sí solo no confirma un cambio en la reproducción.
+
+El volumen acepta un número entero de 0 a 100. Por ejemplo, `!vol 0` silencia y `!vol 100` establece el máximo. Los cambios absolutos desde Stream Deck/Streamer.bot realizan una transición suave de aproximadamente un segundo en el hilo de audio existente. Los cambios manuales del deslizador, teclado/rueda y control remoto web son inmediatos y cancelan la transición. No es un limitador de protección auditiva.
+
+Para automatizaciones entre acciones, establece `ytmVolumePercent` explícitamente; tiene prioridad sobre `rawInput` e `input0`. El comando de chat importado no requiere una subacción Set Argument adicional.
+
+### Solicitudes de canciones y canjes
+
+Usa `!sr` seguido del nombre de una canción o un enlace compatible de una canción de YouTube/YouTube Music. Las solicitudes utilizan la búsqueda y la cola nativas; no se accede a URLs arbitrarias.
+
+Las solicitudes aceptadas van a un bloque prioritario inmediatamente después de la canción actual y antes de la lista de reproducción habitual. Si hay varias solicitudes aceptadas, se procesan en orden de llegada (FIFO), sin invertir el orden ni agregarlas al final.
+
+Ejemplo: Canción actual → Solicitud A → Solicitud B → Siguiente canción original.
+
+En los ajustes del plugin puedes activar o desactivar las solicitudes y bloquear de forma independiente la canción actual, las que ya esperan en la cola y las reproducidas recientemente. La protección contra repetidos es de 15 minutos por defecto y se puede ajustar entre 1 y 60 minutos. El historial pertenece a la sesión, se conserva hasta 60 minutos e incluye las canciones reproducidas manualmente. El filtro nativo de contenido explícito sigue aplicándose. Como invitado de una jam no se pueden usar las operaciones locales de agregar canciones, pausar/reanudar o saltar; la edición nativa de cola y los modos de repetición/aleatorio siguen vigentes.
+
+Para canjes de puntos del canal, donaciones u otras automatizaciones autorizadas, vincula el evento con **[ytm-rs] Song Request**. Configura los requisitos, costes y permisos en Streamer.bot; la importación no crea canjes de pago. La acción usa preferentemente `rawInput` y, si está vacío, `ytmRequestQuery` (hasta 300 caracteres). El usuario se obtiene de `userName` o `user`; la plataforma se resuelve a partir de `commandSource`, después `ytmRequestPlatform` y finalmente `userType`. Para eventos personalizados, establece `ytmRequestPlatform` en `twitch`, `youtube` o `kick` cuando sea necesario. En YouTube, indica `broadcast.id` o `broadcastId` para seleccionar un directo específico; de lo contrario se utiliza el último directo monitorizado. Un evento sin plataforma reconocida registra la respuesta en el log en lugar de enviarla a todos los chats.
+
+### Acciones y eventos
+
+El paquete contiene el receptor, el manejador de desconexión, Now playing y Song Request, además de Play / pause, Next, Previous, Volume up/down, Set volume, Toggle like, Like, Unlike, Toggle shuffle y Cycle repeat / Repeat off / Repeat all / Repeat one.
+
+Los triggers personalizados aparecen en **Custom > ytm-rs**:
+
+| Trigger | Identificador | Cuándo se ejecuta |
+| --- | --- | --- |
+| Connected / initial state | `ytm.connected` | Primer estado válido tras conectarse |
+| Track changed | `ytm.track_changed` | Cambian los metadatos y existe una canción |
+| Playback changed | `ytm.playback_changed` | Cambia el indicador nativo de reproducción |
+| Disconnected | `ytm.disconnected` | Se cierra el cliente seleccionado |
+| Request result | `ytm.request_result` | Llega el resultado de una petición correlacionada |
+
+Los estados originales de Stream Deck no se modifican. Los cambios exclusivos de posición no generan eventos de canción o reproducción. El protocolo de estados no distingue la carga de una pausa, no identifica las canciones por ID ni detecta de forma fiable una repetición individual como canción nueva; un indicador falso significa que no está reproduciendo, posiblemente porque está cargando. La consulta actual de Now playing en el chat incluye un estado explícito.
+
+#### Argumentos del estado
+
+Los eventos de conexión, canción y reproducción, la acción de desconexión y Now playing fuera del chat proporcionan:
+
+| Argumentos | Significado |
+| --- | --- |
+| `ytmConnected`, `ytmHasTrack` | Disponibilidad de conexión y canción |
+| `ytmTitle`, `ytmArtist`, `ytmAlbum`, `ytmCoverUrl`, `ytmNowPlaying` | Metadatos de la canción |
+| `ytmPlaying`, `ytmState` | Indicador y estado (playing/not_playing/idle/disconnected para estados almacenados) |
+| `ytmPosition`, `ytmDuration` | Segundos |
+| `ytmVolume` | Porcentaje (0–100) |
+| `ytmLiked`, `ytmShuffle`, `ytmRepeat` | Estado de Me gusta, aleatorio y repetición |
+
+#### Argumentos del resultado
+
+Utiliza **Request result** para respuestas asíncronas y acciones personalizadas posteriores:
+
+- `ytmRequestId`, `ytmRequestOperation`, `ytmRequestStatus`
+- `ytmRequestPlatform`, `ytmRequestUser`
+- `ytmRequestTitle`, `ytmRequestArtist`, `ytmRequestVideoId`, `ytmRequestUrl`, `ytmRequestDuration` (segundos)
+- `ytmReply`: respuesta preparada.
+
+Los resultados se envían únicamente a la conexión WebSocket que hizo la petición. Si el cliente se desconecta, puede perder un resultado pendiente. Los controles tradicionales usan el último índice de cliente validado con `WebsocketSend` de Streamer.bot; si se cambia el orden de los clientes, vuelve a conectar ytm-rs para actualizar el índice.
+
+### Actualización y solución de problemas
+
+- Antes de actualizar, haz una copia de seguridad de las acciones, comandos y cliente WebSocket de ytm-rs existentes. Reimporta conjuntamente las acciones de envío y recepción desde la última compilación. Revisa la vista previa, sobrescribe los elementos correspondientes a ytm-rs y elimina los comandos antiguos duplicados o las subacciones manuales Send Message duplicadas. No sobrescribas acciones ajenas a la integración.
+- **Minimum Version Required en 1.0.7:** vuelve a generar el Import String con una compilación que incluya la corrección de metadatos. El paquete anterior era rechazado incluso en 1.0.7. La exportación nativa con esquema 24 usa `exportedFrom: "1.0.7"`, `minimumVersion: "1.0.0-alpha.1"` en la raíz y `meta.minimumVersion: null`. Estos metadatos no garantizan compatibilidad con versiones anteriores.
+- **Sin respuesta o con estado desactualizado:** comprueba que el plugin y el cliente estén conectados, ambos triggers apunten a ytm-rs, los comandos estén habilitados con Sources y permisos correctos, y las cuentas de las plataformas estén conectadas. Consulta los logs de Streamer.bot buscando `ytm-rs: request` y `ytm-rs: result`, con operación, ID de solicitud, plataforma y estado.
+- **Referencias C#:** selecciona la carpeta de instalación correcta, vuelve a generar el Import String y usa Find Refs / Save and Compile si es necesario. Solo para acciones antiguas, también hay un script para reparar referencias: exporta el grupo ytm-rs al portapapeles (conserva una copia de seguridad) y ejecuta el siguiente comando desde el repositorio, sustituyendo la ruta de ejemplo:
+
+```powershell
+powershell -NoProfile -File .\tools\Repair-StreamerBotExport.ps1 -StreamerBotDirectory 'D:\Streamer.bot'
+```
+
+El script actualiza las tres referencias y la precompilación de las acciones C# exportadas y deja la exportación reparada en el portapapeles. No modifica los datos de aplicación de Streamer.bot ni actualiza un paquete antiguo a las funcionalidades más recientes. Revisa la importación antes de reemplazar nada.
+
+### Validación para desarrolladores
+
+El código C# se encuentra en [assets/streamerbot](../assets/streamerbot) y el generador Rust del paquete en [src/plugins/streamerbot.rs](../src/plugins/streamerbot.rs). La máscara exacta de Sources (2098177 / 0x200401), los campos del cliente y los tipos de triggers proceden de una exportación nativa de Streamer.bot 1.0.7.
+
+```powershell
+cargo test --locked plugins::streamerbot
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
+```
+
+Comprueba la vista previa, las referencias, los cinco comandos en cada plataforma, el acceso de moderadores, la prioridad/FIFO y los duplicados de las solicitudes, las reconexiones, la ausencia de eventos duplicados, el funcionamiento simultáneo de Stream Deck/OBS/Control remoto y el consumo de recursos a largo plazo. El volumen suave ya se probó anteriormente en Windows; la importación corregida de 1.2.0 y el funcionamiento actual todavía requieren confirmación. El trabajo del proyecto original sobre la cola visual y su protocolo ([issue #606](https://github.com/grapedjuice/ytm-rs/issues/606)) es independiente.
+
+[Volver a la selección de idioma](#streamerbot-integration--experimental)
+
+---
+
+## References / Referencias
+
+- [Streamer.bot — Import / Export](https://docs.streamer.bot/guide/core/import-export)
+- [WebSocket Client Message](https://docs.streamer.bot/api/triggers/core/websocket/client/websocket-client-message)
+- [Register Custom Trigger](https://docs.streamer.bot/api/csharp/methods/core/triggers/register-custom-trigger)
+- [Trigger Code Event](https://docs.streamer.bot/api/csharp/methods/core/triggers/trigger-code-event)
+- [Get Commands schema](https://github.com/Streamerbot/docs/blob/25fcaebc801d3ca2d3a1b9132abdd821feef713e/streamerbot/3.api/1.sub-actions/core/commands/get-commands.md)
+- [Quotes Commands schema reference](https://github.com/Streamerbot/docs/blob/25fcaebc801d3ca2d3a1b9132abdd821feef713e/streamerbot/4.examples/quotes-commands.md)
