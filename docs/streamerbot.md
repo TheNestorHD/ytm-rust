@@ -65,7 +65,7 @@ For action-to-action automation, set `ytmVolumePercent` explicitly; it takes pre
 
 Use `!sr` followed by a song name or a supported YouTube/YouTube Music song link. Requests use the player's native search and queue; arbitrary URLs are not fetched.
 
-Accepted requests go in a priority block immediately after the current song and before the ordinary playlist. Multiple accepted requests are processed in arrival order (FIFO), not reversed or appended to the end.
+Accepted requests go in a priority block immediately after the current song and before the ordinary playlist. Multiple accepted requests are processed in arrival order (FIFO), not reversed or appended to the end. Shuffle on/off, Smart Shuffle recommendations and playlist pagination keep the contiguous pending block in its current order. Smart Shuffle mixes recommendations after that block and three ordinary songs. Manual queue edits are still allowed: moving a request away or splitting the block with another song means the displaced requests are no longer pinned when the queue is automatically reordered. Turning Shuffle off restores the native order of the remaining queue, as before; it does not promise to preserve all manual moves outside the protected block. Request priority is session-local.
 
 Example: Current song → Request A → Request B → Original next song.
 
@@ -207,7 +207,7 @@ Para automatizaciones entre acciones, establece `ytmVolumePercent` explícitamen
 
 Usa `!sr` seguido del nombre de una canción o un enlace compatible de una canción de YouTube/YouTube Music. Las solicitudes utilizan la búsqueda y la cola nativas; no se accede a URLs arbitrarias.
 
-Las solicitudes aceptadas van a un bloque prioritario inmediatamente después de la canción actual y antes de la lista de reproducción habitual. Si hay varias solicitudes aceptadas, se procesan en orden de llegada (FIFO), sin invertir el orden ni agregarlas al final.
+Las solicitudes aceptadas van a un bloque prioritario inmediatamente después de la canción actual y antes de la lista de reproducción habitual. Si hay varias solicitudes aceptadas, se procesan en orden de llegada (FIFO), sin invertir el orden ni agregarlas al final. Al activar o desactivar Shuffle, con las recomendaciones de Smart Shuffle y al cargar nuevas páginas de una lista, se conserva el orden del bloque contiguo pendiente. Smart Shuffle intercala recomendaciones después de ese bloque y tres canciones normales. La edición manual sigue permitida: mover una solicitud fuera del bloque o dividirlo con otra canción hace que las solicitudes desplazadas dejen de estar fijadas cuando se reordena automáticamente la cola. Desactivar Shuffle restaura el orden nativo del resto de la cola, como antes; no garantiza conservar todos los movimientos manuales fuera del bloque protegido. La prioridad de las solicitudes pertenece a la sesión.
 
 Ejemplo: Canción actual → Solicitud A → Solicitud B → Siguiente canción original.
 

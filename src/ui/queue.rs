@@ -15,8 +15,10 @@ pub struct Entry {
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
-    /// A chat request occupies the priority block immediately after the current song.
-    pub(super) song_request: bool,
+    /// This occurrence came from a chat request, even if it was moved out of priority.
+    song_request: bool,
+    /// Eligible for the contiguous priority block immediately after the current song.
+    pub(super) request_priority: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -28,14 +30,18 @@ pub struct Row {
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None, song_request: false }
+        Self { track, jam: jam.map(Arc::new), row: None, song_request: false, request_priority: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row, song_request: false }
+        Self { track, jam: None, row, song_request: false, request_priority: false }
+    }
+
+    fn shuffle_key(&self) -> (String, bool) {
+        (self.track.id.clone(), self.song_request)
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -93,9 +99,10 @@ pub struct Queue {
     /// The song playing (or paused, or loading).
     pub index: Option<usize>,
     pub repeat: Repeat,
-    /// Shuffle is on: the songs' ids in the order they had, to go back to when it's off.
+    /// Shuffle is on: the songs' ids and request origin in the order they had.
+    /// The origin distinguishes requested copies from playlist copies of the same ID.
     /// A new queue starts with it off.
-    unshuffled: Option<Vec<String>>,
+    unshuffled: Option<ShuffleOrder>,
     /// The queue is a playlist played while its songs were still coming in: the rest
     /// join the queue as they arrive.
     pub fill: Option<QueueFill>,
@@ -116,13 +123,15 @@ pub struct Saved {
     index: Option<usize>,
     fill: Option<QueueFill>,
     /// Shuffle as it was: the order to go back to.
-    unshuffled: Option<Vec<String>>,
+    unshuffled: Option<ShuffleOrder>,
     /// What the change left: its songs and the one playing.
     left: Fingerprint,
     /// Pages of the playlist it was filling from that came in since (and whether more
     /// were to come): they join it as it comes back.
     pages: Vec<(Vec<Entry>, bool)>,
 }
+
+type ShuffleOrder = Vec<(String, bool)>;
 
 type Fingerprint = (Vec<(String, Option<String>, Option<Arc<Row>>)>, Option<usize>);
 
@@ -220,7 +229,7 @@ impl Queue {
     /// Play `tracks` shuffled, with shuffle on (see `shuffle_to_play`): false as `replace`.
     pub fn replace_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) -> bool {
         let mut entries: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
-        let order = entries.iter().map(|e| e.track.id.clone()).collect();
+        let order = entries.iter().map(Entry::shuffle_key).collect();
         super::shuffle_to_play(&mut entries, self);
         let played = self.replace(entries, 0, fill);
         if played {
@@ -238,7 +247,8 @@ impl Queue {
         self.elsewhere.clear();
         self.index = Some(index);
         self.fill = None;
-        self.unshuffled = unshuffled;
+        // Sessions retain the native ID-only format; request priority is session-local.
+        self.unshuffled = unshuffled.map(|order| order.into_iter().map(|id| (id, false)).collect());
         self.mixed.clear();
         self.drop_explicit();
     }
@@ -323,14 +333,19 @@ impl Queue {
         if self.entries.is_empty() {
             return;
         }
-        self.unshuffled = Some(self.entries.iter().map(|e| e.track.id.clone()).collect());
+        let priority = self.prepare_request_block();
+        self.unshuffled = Some(self.entries.iter().map(Entry::shuffle_key).collect());
         self.mixed.clear();
         let cur = self.index.filter(|&i| i < self.entries.len());
         if let Some(c) = cur {
             self.entries[..=c].rotate_right(1);
+            // [current, played..., requests...] -> [current, requests..., played...].
+            // Played songs still participate in the native shuffle.
+            self.entries[1..priority.end].rotate_left(c);
             self.index = Some(0);
         }
-        let (done, rest) = self.entries.split_at_mut(usize::from(cur.is_some()));
+        let from = usize::from(cur.is_some()) + priority.len();
+        let (done, rest) = self.entries.split_at_mut(from);
         super::shuffle(rest, done, |e| &e.track);
     }
 
@@ -338,15 +353,17 @@ impl Queue {
     /// in since), the song playing in its place there, so what comes after it plays next.
     /// Songs that joined while shuffled (Play next, Add to queue, autoplay) stay beside it:
     /// those that were to come right after it, those that played right before.
-    fn unshuffle(&mut self, order: &[String]) {
+    fn unshuffle(&mut self, order: &[(String, bool)]) {
+        let priority = self.prepare_request_block();
         // Nothing playing: the songs in their order, any that joined last.
         let cur = self.index.filter(|&i| i < self.entries.len());
         // Each song's place in `order`, a song in it twice taking its places in turn.
-        let mut places: std::collections::HashMap<&str, std::collections::VecDeque<usize>> = Default::default();
-        for (i, id) in order.iter().enumerate() {
-            places.entry(id).or_default().push_back(i);
+        // A requested occurrence must not consume a playlist occurrence's saved place.
+        let mut places: std::collections::HashMap<(&str, bool), std::collections::VecDeque<usize>> = Default::default();
+        for (i, (id, requested)) in order.iter().enumerate() {
+            places.entry((id.as_str(), *requested)).or_default().push_back(i);
         }
-        let place: Vec<Option<usize>> = self.entries.iter().map(|e| places.get_mut(e.track.id.as_str()).and_then(|p| p.pop_front())).collect();
+        let place: Vec<Option<usize>> = self.entries.iter().map(|e| places.get_mut(&(e.track.id.as_str(), e.song_request)).and_then(|p| p.pop_front())).collect();
         // Where the song playing goes: its place, or (one that joined) after the nearest
         // song before it that has one.
         let at = match cur {
@@ -361,10 +378,15 @@ impl Queue {
             None if at.1 != 1 => at,
             None => (at.0, if Some(i) < cur { 0 } else { 2 }),
         };
-        // Stable: songs with one key keep the order they had.
-        let mut new: Vec<usize> = (0..self.entries.len()).collect();
+        // Restore the native order for everything except the live request block.
+        // Stable: songs with one key keep the order they had. Use occurrence indices,
+        // never video IDs, when taking the protected rows out and putting them back.
+        let mut new: Vec<usize> = (0..self.entries.len()).filter(|i| !priority.contains(i)).collect();
         new.sort_by_key(|&i| key(i));
         self.index = cur.and_then(|cur| new.iter().position(|&i| i == cur));
+        if let Some(i) = self.index {
+            new.splice(i + 1..i + 1, priority);
+        }
         let mut old: Vec<Entry> = self.entries.iter_mut().map(std::mem::take).collect();
         self.entries = new.into_iter().map(|i| std::mem::take(&mut old[i])).collect();
     }
@@ -382,14 +404,37 @@ impl Queue {
         true
     }
 
+    /// Only the contiguous pending requests after the current song are protected.
+    /// A manual move or insertion can split that block; never scan the whole queue
+    /// for requested tracks to pull them back to the front.
+    fn request_block(&self) -> std::ops::Range<usize> {
+        let Some(current) = self.index.filter(|&i| i < self.entries.len()) else { return 0..0 };
+        let first = current + 1;
+        let end = first + self.entries[first..].iter().take_while(|e| e.request_priority).count();
+        first..end
+    }
+
+    /// Before an automatic reordering, retire priority on occurrences outside the
+    /// live block (including played or manually displaced requests). Otherwise a
+    /// random permutation could accidentally make them priority requests again.
+    /// Their request origin is retained for duplicate and Smart Shuffle handling.
+    pub(super) fn prepare_request_block(&mut self) -> std::ops::Range<usize> {
+        let block = self.request_block();
+        let (before, rest) = self.entries.split_at_mut(block.start);
+        for entry in before.iter_mut().chain(rest[block.len()..].iter_mut()) {
+            entry.request_priority = false;
+        }
+        block
+    }
+
     /// Requests precede the regular queue but never reverse the order of earlier
     /// requests. Mark occurrences, not IDs, so duplicate IDs or playlist changes
     /// cannot accidentally make an ordinary track a priority request.
     pub(super) fn request_next(&mut self, mut entry: Entry) -> bool {
         entry.song_request = true;
-        let Some(current) = self.index else { return self.play_next(entry) };
-        let first = (current + 1).min(self.entries.len());
-        let gap = first + self.entries[first..].iter().take_while(|e| e.song_request).count();
+        entry.request_priority = true;
+        let Some(_) = self.index else { return self.play_next(entry) };
+        let gap = self.request_block().end;
         self.insert_at(gap, entry);
         false
     }
@@ -548,13 +593,14 @@ impl Queue {
         }
     }
 
-    /// Smart shuffle: `tracks` (a radio's) mixed into what's still to come while shuffled,
-    /// one after every `MIX_EVERY` songs past the next one (it may be loading already),
-    /// without songs already queued. They go again with shuffle (see `drop_mixed`).
+    /// Smart shuffle: mix radio tracks into the ordinary upcoming queue, one after
+    /// every `MIX_EVERY` songs, beyond the protected request block (or the current
+    /// song if there is no block). Never split requests or move the next song.
+    /// They go again with shuffle (see `drop_mixed`).
     pub fn mix_in(&mut self, tracks: Vec<Track>) {
         let Some(i) = self.index.filter(|_| self.unshuffled.is_some()) else { return };
         let mut have: std::collections::HashSet<String> = self.entries.iter().map(|e| e.track.id.clone()).collect();
-        let mut at = i + 1;
+        let mut at = (i + 1).max(self.request_block().end);
         for t in tracks.into_iter().filter(|t| !(self.hide_explicit && t.explicit) && have.insert(t.id.clone())) {
             at += MIX_EVERY;
             if at > self.entries.len() {
@@ -579,7 +625,7 @@ impl Queue {
         let mut i = 0;
         self.entries.retain(|e| {
             i += 1;
-            i - 1 <= cur || e.jam.is_some() || !mixed.contains(&e.track.id)
+            i - 1 <= cur || e.jam.is_some() || e.song_request || !mixed.contains(&e.track.id)
         });
     }
 
@@ -615,19 +661,21 @@ impl Queue {
             if self.mixed.remove(&t.id) {
                 self.elsewhere.remove(&t.id);
                 let cur = self.index.unwrap_or(0);
-                if let Some(at) = self.entries.iter().skip(cur + 1).position(|e| e.jam.is_none() && e.track.id == t.id) {
+                if let Some(at) = self.entries.iter().skip(cur + 1).position(|e| e.jam.is_none() && !e.song_request && e.track.id == t.id) {
                     self.entries.remove(cur + 1 + at);
                 }
             }
         }
         let was_at_end = self.at_end();
         if let Some(order) = &mut self.unshuffled {
-            order.extend(tracks.iter().map(|e| e.track.id.clone()));
+            order.extend(tracks.iter().map(Entry::shuffle_key));
         }
         self.entries.extend(tracks.into_iter().filter(|e| !(hide && e.track.explicit)));
         if self.unshuffled.is_some() {
-            // Mixed into what's still to come, past the next song (it may be loading already).
-            let from = self.index.map_or(0, |i| i + if was_at_end { 1 } else { 2 }).min(self.entries.len());
+            // Keep the native next-song protection and the whole pending request block.
+            // New pages must not split the requests either.
+            let priority = self.prepare_request_block();
+            let from = self.index.map_or(0, |i| i + if was_at_end { 1 } else { 2 }).max(priority.end).min(self.entries.len());
             let (done, rest) = self.entries.split_at_mut(from);
             super::shuffle(rest, done, |e| &e.track);
         }
@@ -658,14 +706,14 @@ impl Queue {
     pub fn saved_order(&self) -> Option<Vec<String>> {
         let (kept, _) = self.saved_entries()?;
         let ids: std::collections::HashSet<&str> = kept.iter().map(|e| e.track.id.as_str()).collect();
-        Some(self.unshuffled.as_ref()?.iter().filter(|id| ids.contains(id.as_str())).cloned().collect())
+        Some(self.unshuffled.as_ref()?.iter().filter(|(id, _)| ids.contains(id.as_str())).map(|(id, _)| id.clone()).collect())
     }
 
     /// Of the songs a saved session keeps, those Smart shuffle mixed in, so they're still
     /// its after a restart: shuffle going off takes them out again.
     pub fn saved_mixed(&self) -> Vec<String> {
         let Some((kept, _)) = self.saved_entries() else { return Vec::new() };
-        kept.iter().filter(|e| e.jam.is_none() && self.mixed.contains(&e.track.id)).map(|e| e.track.id.clone()).collect()
+        kept.iter().filter(|e| e.jam.is_none() && !e.song_request && self.mixed.contains(&e.track.id)).map(|e| e.track.id.clone()).collect()
     }
 
     /// A restored session's Smart shuffle songs (`saved_mixed`), while it's still shuffled.
@@ -893,6 +941,156 @@ mod tests {
         let mut empty = Queue::new(Repeat::Off);
         assert!(empty.request_next(track("r1").into()));
         assert_eq!(empty.index, Some(0));
+    }
+
+    #[test]
+    fn shuffle_keeps_requests_after_current_and_restores_the_playlist() {
+        let mut q = queue(&["a", "b", "c", "d", "e"], 1, Repeat::Off);
+        q.request_next(track("r1").into());
+        q.request_next(track("r2").into());
+        q.toggle_shuffle();
+        assert_eq!(q.index, Some(0));
+        assert_eq!(&ids(&q)[..3], ["b", "r1", "r2"]);
+        let mut rest = ids(&q)[3..].to_vec();
+        rest.sort_unstable();
+        assert_eq!(rest, ["a", "c", "d", "e"]);
+        q.toggle_shuffle();
+        assert_eq!((ids(&q), q.index), (vec!["a", "b", "r1", "r2", "c", "d", "e"], Some(1)));
+    }
+
+    #[test]
+    fn unshuffle_keeps_requests_added_during_shuffle_even_after_one_starts() {
+        let mut q = queue(&["a", "b", "c", "d"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        q.request_next(track("r1").into());
+        q.request_next(track("r2").into());
+        assert!(q.advance());
+        q.request_next(track("r3").into());
+        q.toggle_shuffle();
+        assert_eq!((ids(&q), q.index), (vec!["a", "r1", "r2", "r3", "b", "c", "d"], Some(1)));
+        assert_eq!(q.upcoming().unwrap().id, "r2");
+        // A second shuffle does not give the already-started request a new priority slot.
+        q.toggle_shuffle();
+        assert_eq!(&ids(&q)[..3], ["r1", "r2", "r3"]);
+    }
+
+    #[test]
+    fn smart_shuffle_mixes_after_the_requests_and_three_ordinary_songs() {
+        let mut q = queue(&["a", "b", "c", "d", "e", "f", "g", "h"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        for id in ["r1", "r2", "r3", "r4"] {
+            q.request_next(track(id).into());
+        }
+        q.mix_in(vec![track("m1"), track("m2"), track("m3")]);
+        assert_eq!(&ids(&q)[..5], ["a", "r1", "r2", "r3", "r4"]);
+        assert_eq!(q.entries[8].track.id, "m1");
+        assert_eq!(q.entries[12].track.id, "m2");
+        assert!(!q.is_mixed("m3"));
+        q.drop_mixed();
+        assert_eq!(&ids(&q)[..5], ["a", "r1", "r2", "r3", "r4"]);
+        assert_eq!(q.entries.len(), 12);
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["a", "r1", "r2", "r3", "r4", "b", "c", "d", "e", "f", "g", "h"]);
+    }
+
+    #[test]
+    fn pages_arriving_during_shuffle_do_not_break_request_priority() {
+        let mut q = queue(&["a", "b", "c", "d"], 0, Repeat::Off);
+        q.fill = filling("PL1", 1);
+        q.toggle_shuffle();
+        for id in ["r1", "r2", "r3", "r4"] {
+            q.request_next(track(id).into());
+        }
+        q.fill_from("PL1", 1, vec![track("e"), track("f"), track("g")], false, true).unwrap();
+        assert_eq!(&ids(&q)[..5], ["a", "r1", "r2", "r3", "r4"]);
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["a", "r1", "r2", "r3", "r4", "b", "c", "d", "e", "f", "g"]);
+    }
+
+    #[test]
+    fn manual_request_moves_remain_allowed_and_only_the_live_block_is_protected() {
+        let mut q = queue(&["a", "b", "c", "d"], 0, Repeat::Off);
+        for id in ["r1", "r2", "r3"] {
+            q.request_next(track(id).into());
+        }
+        // The host can move a request out of the block, and reorder the remaining ones.
+        assert!(q.move_track(1, q.entries.len()));
+        assert_eq!(ids(&q), ["a", "r2", "r3", "b", "c", "d", "r1"]);
+        q.toggle_shuffle();
+        assert_eq!(&ids(&q)[..3], ["a", "r2", "r3"]);
+        let moved = q.entries.iter().find(|e| e.track.id == "r1").unwrap();
+        assert!(moved.song_request);
+        assert!(!moved.request_priority, "displaced requests must not be pinned again by chance");
+        assert!(q.move_track(2, 1));
+        assert_eq!(&ids(&q)[..3], ["a", "r3", "r2"]);
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["a", "r3", "r2", "b", "c", "d", "r1"]);
+        // A manual insertion is not blocked and splits the priority block.
+        q.insert_at(2, track("manual"));
+        assert_eq!(&ids(&q)[..4], ["a", "r3", "manual", "r2"]);
+        q.toggle_shuffle();
+        assert_eq!(&ids(&q)[..2], ["a", "r3"]);
+        assert!(!q.entries.iter().find(|e| e.track.id == "r2").unwrap().request_priority);
+        q.request_next(track("r4").into());
+        assert_eq!(&ids(&q)[..3], ["a", "r3", "r4"]);
+    }
+
+    #[test]
+    fn removing_and_undoing_a_pending_request_preserves_its_occurrence() {
+        let mut q = queue(&["a", "b", "c", "d"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        q.request_next(track("r1").into());
+        q.request_next(track("r2").into());
+        let removed = q.remove(1).unwrap();
+        assert_eq!(q.upcoming().unwrap().id, "r2");
+        assert!(q.restore(removed, |_| true).is_some());
+        assert_eq!(&ids(&q)[..3], ["a", "r1", "r2"]);
+        q.remove(1).unwrap();
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["a", "r2", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn requested_copies_do_not_take_playlist_slots_when_unshuffling() {
+        let mut q = queue(&["a", "b", "c", "b", "d"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        // Duplicate protection can be disabled; these are separate occurrences.
+        q.request_next(track("b").into());
+        q.request_next(track("x").into());
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["a", "b", "x", "b", "c", "b", "d"]);
+        assert!(q.entries[1].song_request && q.entries[1].request_priority);
+        assert!(!q.entries[3].song_request && !q.entries[5].song_request);
+    }
+
+    #[test]
+    fn dropping_smart_shuffle_never_removes_a_requested_copy_of_a_mixed_track() {
+        let mut q = queue(&["a", "b", "c", "d", "e", "f"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        q.mix_in(vec![track("m")]);
+        q.request_next(track("m").into());
+        assert_eq!(q.entries.iter().filter(|e| e.track.id == "m").count(), 2);
+        q.drop_mixed();
+        assert_eq!(q.entries.iter().filter(|e| e.track.id == "m").count(), 1);
+        assert_eq!(q.upcoming().unwrap().id, "m");
+        assert!(q.entries[1].song_request);
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["a", "m", "b", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn a_playlist_page_replaces_the_mixed_copy_not_the_requested_copy() {
+        let mut q = queue(&["a", "b", "c", "d", "e", "f"], 0, Repeat::Off);
+        q.fill = filling("PL1", 1);
+        q.toggle_shuffle();
+        q.mix_in(vec![track("m")]);
+        q.request_next(track("m").into());
+        q.fill_from("PL1", 1, vec![track("m")], false, true).unwrap();
+        assert_eq!(q.entries.iter().filter(|e| e.track.id == "m").count(), 2);
+        assert_eq!(q.upcoming().unwrap().id, "m");
+        assert!(q.entries[1].song_request);
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["a", "m", "b", "c", "d", "e", "f", "m"]);
     }
 
     #[test]
@@ -1148,7 +1346,7 @@ mod tests {
     fn radio_from_the_song_playing_keeps_it() {
         let mut q = queue(&["a", "b", "c"], 1, Repeat::Off);
         q.fill = filling("PL1", 1);
-        q.unshuffled = Some(vec!["c".into(), "b".into(), "a".into()]);
+        q.unshuffled = Some(vec![("c".into(), false), ("b".into(), false), ("a".into(), false)]);
         assert_eq!(q.keep_current().unwrap().id, "b");
         assert_eq!((ids(&q), q.index), (vec!["b"], Some(0)));
         assert!(q.fill.is_none() && !q.shuffled());

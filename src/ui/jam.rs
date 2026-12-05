@@ -519,7 +519,7 @@ pub fn set_order(app: &mut App, order: Order) {
 /// Host: the songs after the current one shuffled, once, the player's Shuffle off as for
 /// By listener. New songs then go in as added (By listener would only put its turns back).
 pub fn shuffle_once(app: &mut App) {
-    let from = app.queue.index.map_or(0, |i| i + 1).min(app.queue.entries.len());
+    let from = app.queue.prepare_request_block().end;
     let (done, rest) = app.queue.entries.split_at_mut(from);
     super::shuffle(rest, done, |e| &e.track);
     app.queue.clear_shuffle();
@@ -543,7 +543,7 @@ pub fn reorder(app: &mut App) {
         s.next = None;
     }
     // Keep the contiguous chat-request block ahead of the ordinary listener rotation.
-    while q.entries.get(from).is_some_and(|entry| entry.song_request) {
+    while q.entries.get(from).is_some_and(|entry| entry.request_priority) {
         from += 1;
     }
     let Some(rest) = q.entries.get(from..) else { return };
