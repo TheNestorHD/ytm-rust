@@ -112,7 +112,10 @@
     private string Arg(string key)
     {
         string value;
-        return CPH.TryGetArg(key, out value) && value != null ? value.Trim() : "";
+        if (CPH.TryGetArg(key, out value) && value != null) return value.Trim();
+        // Native trigger fields can be Guid, enums or numeric IDs instead of strings.
+        object raw;
+        return CPH.TryGetArg(key, out raw) && raw != null ? Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture).Trim() : "";
     }
 
     // Command triggers are restricted by the native Moderators group AND the
@@ -198,6 +201,7 @@
             CPH.WebsocketSend(payload.ToString(Newtonsoft.Json.Formatting.None), index);
             CPH.SetArgument("ytmRequestId", id);
             CPH.SetArgument("ytmCommandSent", true);
+            CPH.LogDebug("ytm-rs: request " + operation + " " + id + " (" + platform + ")");
             return true;
         }
         catch (Exception ex)

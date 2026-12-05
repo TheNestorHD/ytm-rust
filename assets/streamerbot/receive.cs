@@ -10,11 +10,11 @@
 
     public bool Execute()
     {
-        string url, message, client;
+        string url = Arg("wsUrl"), client = Arg("wsId");
+        string message;
         int index;
-        if (!CPH.TryGetArg("wsUrl", out url) || !IsPlayerEndpoint(url)
-            || !CPH.TryGetArg("wsId", out client) || String.IsNullOrEmpty(client)
-            || !CPH.TryGetArg("wsIdx", out index) || index < 0
+        if (!IsPlayerEndpoint(url) || String.IsNullOrEmpty(client)
+            || !Int32.TryParse(Arg("wsIdx"), out index) || index < 0
             || !CPH.TryGetArg("message", out message)) return false;
 
         if (String.IsNullOrWhiteSpace(message) || message.Length > 65536) return false;
@@ -24,7 +24,9 @@
         // A result belongs to the originating WebSocket client, not to the snapshot stream.
         if (Str(snapshot, "type") == "ytm_result")
         {
-            if (client != CPH.GetGlobalVar<string>(ClientKey, false)) return false;
+            // The native player sends a result only to its requesting socket.
+            // Do not discard it solely because the cached snapshot has an old client ID
+            // (for example following a reconnect or after re-importing this action).
             try { return ResultReply(snapshot); }
             catch (Exception ex) { CPH.LogWarn("ytm-rs: result handling failed: " + ex.Message); return false; }
         }
@@ -58,7 +60,8 @@
         string platform = Str(result, "platform");
         string broadcast = Str(result, "broadcast");
         string requestId = Str(result, "request_id");
-        if (requestId == "" || (op != "song" && op != "toggle" && op != "volume")) return false;
+        if (requestId == "" || (op != "song" && op != "toggle" && op != "volume" && op != "now" && op != "skip")) return false;
+        CPH.LogDebug("ytm-rs: result " + op + " " + requestId + " (" + status + ", " + platform + ")");
         string user = Clean(Str(result, "user").TrimStart('@'), 45);
         string mention = user == "" ? "El usuario" : "@" + user;
         var data = result["data"] as JObject;
@@ -69,6 +72,16 @@
         string message;
         switch (status)
         {
+            case "now":
+                if (!ValidSnapshot(data)) return false;
+                Arguments(Variables(data, true));
+                string state = Str(data, "state");
+                CPH.SetArgument("ytmState", state);
+                message = title == "" ? "No hay ninguna canción en reproducción."
+                    : (state == "buffering" ? "Cargando " : state == "playing" ? "Estamos escuchando " : "La música está pausada: ") + song + ".";
+                break;
+            case "skipped": message = title == "" ? "Se saltó la canción." : "Se saltó la canción. Siguiente: " + song + "."; break;
+            case "no_next": message = "No hay una siguiente canción en la cola."; break;
             case "queued": message = mention + " agregó la canción " + song + "."; break;
             case "recent": message = mention + ", la canción " + song + " ya se escuchó en los últimos " + minutes + " minutos. No hagas spam de canciones."; break;
             case "duplicate": message = mention + ", esa canción ya está en la cola."; break;

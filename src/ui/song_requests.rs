@@ -7,7 +7,7 @@ use crate::model::Track;
 use crate::remote::{RequestAction, RequestKind};
 use serde_json::{Value, json};
 
-use super::{Action, App};
+use super::App;
 
 const MAX_PENDING: usize = 8;
 const HISTORY_MAX: Duration = Duration::from_secs(3600);
@@ -107,7 +107,16 @@ impl App {
                     else if prefs.recent && duplicate(&self.song_requests.recent, id, now, prefs.minutes) { "recent" }
                     else {
                         let before = self.queue.entries.len();
-                        self.apply(Action::Enqueue(track));
+                        let entry = super::jam::host_entry(self, track, false);
+                        let start = self.queue.request_next(entry);
+                        super::jam::reorder(self);
+                        self.toast(crate::tr!("status-playing-next"));
+                        if start {
+                            self.play_current();
+                        } else {
+                            self.clear_staged();
+                            self.prefetch_next();
+                        }
                         if self.queue.entries.len() > before { "queued" } else { "failed" }
                     };
                     let mut data = data;
@@ -126,6 +135,30 @@ impl App {
         for request in requests {
             if !request.live() { continue; }
             match &request.kind {
+                RequestKind::Now => {
+                    let mut data = serde_json::to_value(self.remote_snapshot()).unwrap_or(Value::Null);
+                    if let Some(object) = data.as_object_mut() {
+                        let state = if self.current().is_none() { "idle" }
+                            else if self.buffering { "buffering" }
+                            else if self.playing() { "playing" } else { "paused" };
+                        object.insert("state".to_owned(), json!(state));
+                    }
+                    request.finish("now", data);
+                }
+                RequestKind::Skip => {
+                    if self.jam.guest() {
+                        request.finish("unavailable", Value::Null);
+                    } else {
+                        let before = self.generation;
+                        self.next();
+                        if self.generation != before {
+                            let data = self.current().map(details).unwrap_or(Value::Null);
+                            request.finish("skipped", data);
+                        } else {
+                            request.finish("no_next", Value::Null);
+                        }
+                    }
+                }
                 RequestKind::Toggle => {
                     if self.current().is_none() { request.finish("no_track", Value::Null); }
                     else if self.jam.guest() { request.finish("unavailable", Value::Null); }

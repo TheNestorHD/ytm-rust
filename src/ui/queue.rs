@@ -15,6 +15,8 @@ pub struct Entry {
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
+    /// A chat request occupies the priority block immediately after the current song.
+    pub(super) song_request: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -26,14 +28,14 @@ pub struct Row {
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None }
+        Self { track, jam: jam.map(Arc::new), row: None, song_request: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row }
+        Self { track, jam: None, row, song_request: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -378,6 +380,18 @@ impl Queue {
         }
         self.index = Some(0);
         true
+    }
+
+    /// Requests precede the regular queue but never reverse the order of earlier
+    /// requests. Mark occurrences, not IDs, so duplicate IDs or playlist changes
+    /// cannot accidentally make an ordinary track a priority request.
+    pub(super) fn request_next(&mut self, mut entry: Entry) -> bool {
+        entry.song_request = true;
+        let Some(current) = self.index else { return self.play_next(entry) };
+        let first = (current + 1).min(self.entries.len());
+        let gap = first + self.entries[first..].iter().take_while(|e| e.song_request).count();
+        self.insert_at(gap, entry);
+        false
     }
 
     /// Entries after the current song (`next`), in their order, or at the end: true when
@@ -865,6 +879,20 @@ mod tests {
 
     fn filling(id: &str, load: u64) -> Option<QueueFill> {
         Some(QueueFill { id: id.into(), load, ran_out: false })
+    }
+
+    #[test]
+    fn song_requests_take_priority_in_fifo_order() {
+        let mut q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        assert!(!q.request_next(track("r1").into()));
+        assert!(!q.request_next(track("r2").into()));
+        assert_eq!(ids(&q), ["a", "r1", "r2", "b", "c"]);
+        assert!(q.advance());
+        assert!(!q.request_next(track("r3").into()));
+        assert_eq!(ids(&q), ["a", "r1", "r2", "r3", "b", "c"]);
+        let mut empty = Queue::new(Repeat::Off);
+        assert!(empty.request_next(track("r1").into()));
+        assert_eq!(empty.index, Some(0));
     }
 
     #[test]

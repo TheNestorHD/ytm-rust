@@ -175,8 +175,17 @@ impl App {
             let wake = ctx.clone();
             self.remote.start(move || wake.request_repaint());
         }
+        self.remote.publish(self.remote_snapshot());
+        // The window may be hidden, and nothing else would move the position along.
+        if self.playing() {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
+    /// Construct a fresh snapshot on the UI thread, including for correlated chat queries.
+    pub(super) fn remote_snapshot(&self) -> crate::remote::Snapshot {
         let track = self.playing_track();
-        self.remote.publish(crate::remote::Snapshot {
+        crate::remote::Snapshot {
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),
             album: track.and_then(|t| t.album.as_ref().map(|a| a.name.clone())),
@@ -192,10 +201,6 @@ impl App {
             volume: (self.audio.volume() * 100.0).round() / 100.0,
             position: self.audio.status.position().as_secs(),
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),
-        });
-        // The window may be hidden, and nothing else would move the position along.
-        if self.playing() {
-            ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 

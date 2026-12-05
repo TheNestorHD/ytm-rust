@@ -542,6 +542,10 @@ pub fn reorder(app: &mut App) {
     } else {
         s.next = None;
     }
+    // Keep the contiguous chat-request block ahead of the ordinary listener rotation.
+    while q.entries.get(from).is_some_and(|entry| entry.song_request) {
+        from += 1;
+    }
     let Some(rest) = q.entries.get(from..) else { return };
     let owners: Vec<Option<&str>> = rest.iter().map(|e| e.jam.as_ref().map(|j| j.owner.as_str())).collect();
     let listeners: Vec<&str> = s.members.iter().map(|m| m.id.as_str()).collect();

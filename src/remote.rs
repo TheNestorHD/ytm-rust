@@ -89,6 +89,8 @@ pub enum Cmd {
 #[derive(Debug)]
 pub enum RequestKind {
     Song(String),
+    Now,
+    Skip,
     Toggle,
     Volume(u8),
 }
@@ -123,6 +125,8 @@ fn parse_request(text: &str, reply: mpsc::Sender<Value>) -> Option<RequestAction
             if query.is_empty() || query.chars().count() > 300 { return None; }
             RequestKind::Song(query.to_owned())
         }
+        "now" => RequestKind::Now,
+        "skip" => RequestKind::Skip,
         "toggle" => RequestKind::Toggle,
         "volume" => RequestKind::Volume(u8::try_from(v["percent"].as_u64()?).ok().filter(|n| *n <= 100)?),
         _ => return None,
@@ -521,6 +525,16 @@ mod tests {
         let n = stream.read(&mut buf).await.unwrap();
         let head = String::from_utf8_lossy(&buf[..n]);
         assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    }
+
+    #[test]
+    fn interactive_now_and_skip_are_distinct_from_legacy_commands() {
+        let (tx, _) = mpsc::channel(4);
+        let now = parse_request(r#"{"cmd":"ytm_request","request_id":"now1","operation":"now","platform":"kick"}"#, tx.clone()).unwrap();
+        let skip = parse_request(r#"{"cmd":"ytm_request","request_id":"skip1","operation":"skip","platform":"youtube"}"#, tx).unwrap();
+        assert!(matches!(now.kind, RequestKind::Now));
+        assert!(matches!(skip.kind, RequestKind::Skip));
+        assert!(matches!(parse_cmd(r#"{"cmd":"next"}"#), Some(Cmd::Next)));
     }
 
     #[tokio::test]

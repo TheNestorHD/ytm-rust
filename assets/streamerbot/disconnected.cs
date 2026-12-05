@@ -1,8 +1,7 @@
     public bool Execute()
     {
-        string url, client;
-        if (!CPH.TryGetArg("wsUrl", out url) || !IsPlayerEndpoint(url)
-            || !CPH.TryGetArg("wsId", out client)
+        string url = Arg("wsUrl"), client = Arg("wsId");
+        if (!IsPlayerEndpoint(url) || String.IsNullOrEmpty(client)
             || client != CPH.GetGlobalVar<string>(ClientKey, false))
             return false;
         if (!CPH.GetGlobalVar<bool>(ConnectedKey, false)) return true;

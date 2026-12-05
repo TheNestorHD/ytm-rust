@@ -39,6 +39,7 @@
             payload = new JObject { ["cmd"] = "set_volume", ["value"] = percent / 100.0 }.ToString(Newtonsoft.Json.Formatting.None);
         }
         if (__TOGGLE_FEEDBACK__ && Platform() != "") return Request("toggle", "", 0);
+        if (__SKIP_FEEDBACK__ && Platform() != "") return Request("skip", "", 0);
         try
         {
             CPH.WebsocketSend(payload, index);

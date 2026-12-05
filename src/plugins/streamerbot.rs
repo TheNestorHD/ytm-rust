@@ -80,12 +80,14 @@ fn action(n: usize, name: &str, description: &str, body: &str, receiver: bool, r
 fn control(payload: Value, needs_volume: bool) -> String {
     // JSON payload is generated from fixed literals, not user text.
     // Escape double quotes for a C# verbatim string.
+    let toggle = payload["cmd"] == "toggle";
+    let skip = payload["cmd"] == "next";
     let payload = format!("@\"{}\"", payload.to_string().replace('"', "\"\""));
-    let toggle = payload.contains("toggle");
     CONTROL.replace("__PAYLOAD__", &payload)
         .replace("__NEEDS_VOLUME__", if needs_volume { "true" } else { "false" })
-        .replace("__CHAT_FEEDBACK__", if needs_volume || toggle { "true" } else { "false" })
+        .replace("__CHAT_FEEDBACK__", if needs_volume || toggle || skip { "true" } else { "false" })
         .replace("__TOGGLE_FEEDBACK__", if toggle { "true" } else { "false" })
+        .replace("__SKIP_FEEDBACK__", if skip { "true" } else { "false" })
 }
 
 // Schema 23, as exported by the official Streamer.bot 1.0.1 Quotes Commands
@@ -132,7 +134,7 @@ fn package(references: &[String]) -> Value {
         actions.push(action(n+3, name, description, &control(payload, volume), false, references));
     }
     actions.push(action(17, "Song Request", "Uses rawInput (or ytmRequestQuery), with results routed to the originating platform.", SONG_REQUEST, false, references));
-    let defaults = [(2, "!np", "Now playing"), (3, "!pp", "Play / pause"), (8, "!vol", "Set volume"), (17, "!sr", "Song Request")];
+    let defaults = [(2, "!np", "Now playing"), (3, "!pp", "Play / pause"), (4, "!skip", "Next"), (8, "!vol", "Set volume"), (17, "!sr", "Song Request")];
     let mut commands = Vec::new();
     for (n, alias, title) in defaults {
         commands.push(command(n, alias, title));
@@ -142,7 +144,7 @@ fn package(references: &[String]) -> Value {
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
             "author": "ytm-rs contributors",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "description": "Experimental actions. Add a WebSocket client for ws://127.0.0.1:26540 and bind Message/Connection Closed as documented.",
             "autoRunAction": null,
             "minimumVersion": "1.0.0"
@@ -233,15 +235,15 @@ mod tests {
         let actions = result["data"]["actions"].as_array().unwrap();
         assert_eq!(actions.len(), 18);
         let commands = result["data"]["commands"].as_array().unwrap();
-        assert_eq!(commands.len(), 4);
-        for (i, (n, alias)) in [(2, "!np"), (3, "!pp"), (8, "!vol"), (17, "!sr")].into_iter().enumerate() {
+        assert_eq!(commands.len(), 5);
+        for (i, (n, alias)) in [(2, "!np"), (3, "!pp"), (4, "!skip"), (8, "!vol"), (17, "!sr")].into_iter().enumerate() {
             assert_eq!(commands[i]["permittedGroups"], json!(["Moderators"]));
             assert_eq!(commands[i]["command"], alias);
             assert_eq!(actions[n]["triggers"][0]["commandId"], commands[i]["id"]);
             assert_eq!(actions[n]["triggers"][0]["type"], 401);
         }
         for (n, action) in actions.iter().enumerate() {
-            assert_eq!(action["triggers"].as_array().unwrap().len(), usize::from([2, 3, 8, 17].contains(&n)));
+            assert_eq!(action["triggers"].as_array().unwrap().len(), usize::from([2, 3, 4, 8, 17].contains(&n)));
         }
         assert!(result["data"]["websocketClients"].as_array().unwrap().is_empty());
         let mut ids = HashSet::new();
@@ -258,6 +260,7 @@ mod tests {
             assert!(!code.contains("__NEEDS_VOLUME__"));
             assert!(!code.contains("__CHAT_FEEDBACK__"));
             assert!(!code.contains("__TOGGLE_FEEDBACK__"));
+            assert!(!code.contains("__SKIP_FEEDBACK__"));
         }
     }
 }
