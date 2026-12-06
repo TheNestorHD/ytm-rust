@@ -162,6 +162,7 @@ pub enum Control {
     Toggle,
     Next,
     Previous,
+    Lyrics(crate::lyric_overlay::Command),
 }
 
 enum Event {
@@ -734,7 +735,15 @@ impl Vm {
                 "toggle" => Control::Toggle,
                 "next" => Control::Next,
                 "previous" => Control::Previous,
-                _ => return Err(mlua::Error::RuntimeError("unsupported playback command".into())),
+                other => {
+                    let (name, value) = if let Some((name, value)) = other.split_once(':') {
+                        let n = value.parse::<u64>().map_err(|_| mlua::Error::RuntimeError("invalid lyric command argument".into()))?;
+                        (name, Some(n))
+                    } else { (other, None) };
+                    Control::Lyrics(crate::lyric_overlay::Command::parse(name, value)
+                        .ok_or_else(|| mlua::Error::RuntimeError("unsupported playback command".into()))?)
+                }
+
             };
             let mut slot = rq.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_some() {

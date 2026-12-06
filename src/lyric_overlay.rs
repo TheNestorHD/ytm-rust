@@ -4,6 +4,22 @@ use serde::{Deserialize, Serialize};
 pub const PROFILES: usize = 4;
 pub const PRESETS: u8 = 8;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command { Show, Hide, Toggle, Theme(u8), Profile(u8) }
+
+impl Command {
+    pub fn parse(name: &str, value: Option<u64>) -> Option<Self> {
+        Some(match name {
+            "lyrics_show" if value.is_none() => Self::Show,
+            "lyrics_hide" if value.is_none() => Self::Hide,
+            "lyrics_toggle" if value.is_none() => Self::Toggle,
+            "lyrics_theme" => Self::Theme(u8::try_from(value?).ok().filter(|n| *n < PRESETS)?),
+            "lyrics_profile" => Self::Profile(u8::try_from(value?).ok().filter(|n| usize::from(*n) < PROFILES)?),
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Style {
@@ -59,6 +75,12 @@ impl Style {
             _ => {}
         }
         s
+    }
+    /// A visual preset doesn't change the destination's timing or visibility preferences.
+    pub fn select_preset(&mut self, id: u8) {
+        let (offset_ms, hide_paused, show_roman, show_meta, show_cover, fps) =
+            (self.offset_ms, self.hide_paused, self.show_roman, self.show_meta, self.show_cover, self.fps);
+        *self = Self { offset_ms, hide_paused, show_roman, show_meta, show_cover, fps, ..Self::preset(id) };
     }
     pub fn normalize(&mut self) {
         self.preset = self.preset.min(PRESETS - 1);
@@ -159,6 +181,18 @@ mod tests {
         assert!(p.obs[0].is_none());
         assert_eq!(p.obs[2].as_ref().unwrap().preset, 5);
         assert_eq!(p.desktop.preset, 0);
+    }
+    #[test]
+    fn commands_validate_ranges_and_presets_keep_timing() {
+        assert_eq!(Command::parse("lyrics_theme", Some(7)), Some(Command::Theme(7)));
+        assert_eq!(Command::parse("lyrics_theme", Some(8)), None);
+        assert_eq!(Command::parse("lyrics_profile", Some(4)), None);
+        assert_eq!(Command::parse("lyrics_show", Some(1)), None);
+        let mut s = Style::default();
+        s.offset_ms = -300;
+        s.hide_paused = true;
+        s.select_preset(5);
+        assert_eq!((s.preset, s.offset_ms, s.hide_paused), (5, -300, true));
     }
     #[test]
     fn windows_are_bounded_and_do_not_invent_active_lines() {

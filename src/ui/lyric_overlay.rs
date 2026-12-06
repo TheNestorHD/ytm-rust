@@ -22,8 +22,29 @@ impl State {
     pub(super) fn enabled(&self) -> bool { cfg!(windows) && self.prefs.enabled }
     pub(super) fn toggle(&mut self) { if cfg!(windows) { self.prefs.enabled = !self.prefs.enabled; } }
     pub(super) fn saved(&self) -> String { serde_json::to_string(&self.prefs).unwrap_or_default() }
-    pub(super) fn font_for_chrome(&self) -> Option<&str> {
-        if self.enabled() || self.selected == 0 { Some(&self.prefs.desktop.font) } else { None }
+    pub(super) fn font_for_chrome(&self, editing: bool) -> Option<&str> {
+        if self.enabled() || (editing && self.selected == 0) {
+            Some(&self.prefs.desktop.font)
+        } else if editing && self.selected > 0 {
+            self.prefs.obs.get(self.selected - 1).and_then(Option::as_ref).map(|s| s.font.as_str())
+        } else { None }
+    }
+    pub(super) fn apply(&mut self, command: model::Command) {
+        use model::Command;
+        match command {
+            Command::Show if cfg!(windows) => self.prefs.enabled = true,
+            Command::Hide => self.prefs.enabled = false,
+            Command::Toggle => self.toggle(),
+            Command::Theme(id) => self.prefs.desktop.select_preset(id),
+            Command::Profile(id) => {
+                if let Some(style) = self.prefs.obs.get(usize::from(id)).and_then(Option::as_ref) {
+                    self.prefs.desktop = style.clone();
+                } else {
+                    log::warn!("desktop lyrics: profile {id} has no custom style");
+                }
+            }
+            _ => {}
+        }
     }
 }
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
@@ -213,7 +234,7 @@ fn edit_style(ui: &mut Ui, style: &mut Style, obs: bool, message: &mut String) {
     egui::ComboBox::from_id_salt("lyrics-preset").selected_text(preset_name(preset)).show_ui(ui,|ui|{
         for id in 0..model::PRESETS { ui.selectable_value(&mut preset,id,preset_name(id)); }
     });
-    if preset!=style.preset || ui.button(tr!("settings-lyric-overlay-reset")).clicked() { *style=Style::preset(preset); }
+    if preset!=style.preset || ui.button(tr!("settings-lyric-overlay-reset")).clicked() { style.select_preset(preset); }
     egui::ComboBox::from_id_salt("lyrics-font").selected_text(&style.font).show_ui(ui,|ui|{
         for font in ["Inter","DM Sans","Google Sans","Figtree","Instrument Sans","Arial","Georgia","Courier New","Segoe UI"] {
             ui.selectable_value(&mut style.font,font.to_owned(),font);

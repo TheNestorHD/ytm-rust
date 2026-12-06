@@ -218,6 +218,7 @@ impl App {
                 crate::plugins::Control::Toggle => self.toggle(),
                 crate::plugins::Control::Next => self.next(),
                 crate::plugins::Control::Previous => self.prev(),
+                crate::plugins::Control::Lyrics(command) => self.lyric_overlay.apply(command),
             }
         }
         let web_remotes = self.plugins.web_remote_handles();

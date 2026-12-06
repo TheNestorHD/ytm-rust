@@ -151,7 +151,10 @@ impl LyricLine {
     fn window(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, advance_ms: i32, roman: Option<&[Option<String>]>, previous: usize) -> Self {
         let advance_ms = normalize_lyric_advance(advance_ms);
         let clock_ms = clock_ms.saturating_add(advance_ms);
-        // Keep one previous sung line and several upcoming ones; skip instrumental
+        if lyrics.sync == crate::lyrics::Sync::None {
+            return Self { key: format!("{id}:{}", lyrics.provider.key()), clock_ms, advance_ms, lines: Vec::new(), credit: None };
+        }
+        // Keep previous sung lines and several upcoming ones; skip instrumental
         // markers, but preserve their timing gaps. Never send the whole lyrics file.
         let sung = |line: &crate::lyrics::Line| !line.instrumental && (!line.text.trim().is_empty() || line.parts.iter().any(|p| !p.text.trim().is_empty()));
         let current = lyrics.lines.iter().rposition(|l| sung(l) && l.start <= clock_ms);
@@ -161,8 +164,8 @@ impl LyricLine {
         }
         let lines = lyrics.lines.iter().enumerate().skip(from).filter(|(_, l)| sung(l)).take(3 + previous * 2).map(|(index, line)| {
             let text: String = crate::lyrics::line_words(line).chars().take(768).collect();
-            // Use original word timing where possible. Fall back to a line-wide
-            // estimated sweep for complex/background-vocal or exceptionally long lines.
+            // Use original word timing where possible. Fall back to a whole-line
+            // highlight for complex/background-vocal or exceptionally long lines.
             let parts = if lyrics.sync == crate::lyrics::Sync::Word && !line.parts.is_empty() && line.parts.len() <= 96
                 && !line.parts.iter().any(|p| p.bg)
                 && line.parts.iter().map(|p| p.text.len()).sum::<usize>() <= 2048

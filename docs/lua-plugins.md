@@ -126,3 +126,8 @@ Remote Control completion: account-scoped playlist/favorite browsing and persist
 ## API v1 revision 5 (Streamer.bot branch)
 
 The `streamerbot` permission holds the existing loopback Stream Deck WebSocket active without a new transport. Plugin settings provide the URL and an experimental Streamer.bot 1.0+ action import package. Configure the native client and two triggers once; see [Streamer.bot](streamerbot.md). The original wire format, OBS, web remote and upstream queue are unchanged. No arbitrary Lua networking is added.
+
+
+### Desktop lyrics (0.4.3 experimental)
+
+The existing playback_control permission and user-triggered on_action restriction also apply to ytm.command("lyrics_show"), ytm.command("lyrics_hide"), ytm.command("lyrics_toggle"), ytm.command("lyrics_theme:2") (0–7), and ytm.command("lyrics_profile:1") (0–3, copy custom OBS slot to desktop). No automatic controls from snapshot events.

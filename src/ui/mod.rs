@@ -2186,7 +2186,7 @@ impl eframe::App for App {
             self.chrome_applied = Some(String::new());
         }
         // With the lyrics look picked from another theme, whose font may be another too.
-        let overlay_font = self.lyric_overlay.font_for_chrome();
+        let overlay_font = self.lyric_overlay.font_for_chrome(self.settings_open);
         let chrome = format!("{}|{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default(), overlay_font.unwrap_or_default());
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {

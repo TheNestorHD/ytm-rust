@@ -82,6 +82,7 @@ pub enum Cmd {
     Shuffle,
     /// `None` cycles off, then all, then one.
     Repeat(Option<RepeatMode>),
+    Lyrics(crate::lyric_overlay::Command),
 }
 
 // Correlated request/reply frames are opt-in. Existing Stream Deck clients still
@@ -387,6 +388,13 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
     let cmd = v.get("cmd")?.as_str()?;
     let value = v.get("value");
     Some(match cmd {
+        "lyrics_show" | "lyrics_hide" | "lyrics_toggle" | "lyrics_theme" | "lyrics_profile" => {
+            let n = match value {
+                None => None,
+                Some(v) => Some(v.as_u64()?),
+            };
+            Cmd::Lyrics(crate::lyric_overlay::Command::parse(cmd, n)?)
+        }
         "toggle" => Cmd::Toggle,
         "next" => Cmd::Next,
         "prev" => Cmd::Prev,
@@ -424,6 +432,10 @@ mod tests {
     #[test]
     fn commands_parse() {
         assert_eq!(parse_cmd(r#"{"cmd":"toggle"}"#), Some(Cmd::Toggle));
+        assert_eq!(parse_cmd(r#"{"cmd":"lyrics_show"}"#), Some(Cmd::Lyrics(crate::lyric_overlay::Command::Show)));
+        assert_eq!(parse_cmd(r#"{"cmd":"lyrics_theme","value":7}"#), Some(Cmd::Lyrics(crate::lyric_overlay::Command::Theme(7))));
+        assert!(parse_cmd(r#"{"cmd":"lyrics_theme","value":8}"#).is_none());
+        assert!(parse_cmd(r#"{"cmd":"lyrics_profile","value":"1"}"#).is_none());
         assert_eq!(parse_cmd(r#"{"cmd":"next"}"#), Some(Cmd::Next));
         assert_eq!(parse_cmd(r#"{"cmd":"prev"}"#), Some(Cmd::Prev));
         assert_eq!(parse_cmd(r#"{"cmd":"volume_up"}"#), Some(Cmd::VolumeUp));

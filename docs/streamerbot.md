@@ -294,3 +294,8 @@ Comprueba la vista previa, las referencias, los cinco comandos en cada plataform
 - [Trigger Code Event](https://docs.streamer.bot/api/csharp/methods/core/triggers/trigger-code-event)
 - [Get Commands schema](https://github.com/Streamerbot/docs/blob/25fcaebc801d3ca2d3a1b9132abdd821feef713e/streamerbot/3.api/1.sub-actions/core/commands/get-commands.md)
 - [Quotes Commands schema reference](https://github.com/Streamerbot/docs/blob/25fcaebc801d3ca2d3a1b9132abdd821feef713e/streamerbot/4.examples/quotes-commands.md)
+
+
+## 0.4.3 experimental / 1.3.0 package
+
+Five extra lyric overlay actions are appended without altering existing IDs or default chat commands: Show/Hide/Toggle Desktop Lyrics, Set Lyrics Theme (ytmLyricsTheme: 0–7), Set Lyrics Profile (ytmLyricsProfile: 0–3, copies a customized OBS slot into desktop). New actions have no default command. See [lyrics overlays](lyrics-overlays-0.4.3.md). Import and execution still require validation on Streamer.bot.

@@ -40,6 +40,7 @@ const DISCONNECTED: &str = include_str!("../../assets/streamerbot/disconnected.c
 const NOW_PLAYING: &str = include_str!("../../assets/streamerbot/now-playing.cs");
 const CONTROL: &str = include_str!("../../assets/streamerbot/control.cs");
 const SONG_REQUEST: &str = include_str!("../../assets/streamerbot/song-request.cs");
+const LYRIC_SELECT: &str = include_str!("../../assets/streamerbot/lyrics-select.cs");
 
 fn source(body: &str) -> String {
     format!("using System;\nusing System.Collections.Generic;\nusing Newtonsoft.Json.Linq;\n\npublic class CPHInline\n{{\n{COMMON}\n{body}\n}}\n")
@@ -137,6 +138,14 @@ fn package(references: &[String]) -> Value {
         actions.push(action(n+3, name, description, &control(payload, volume), false, references));
     }
     actions.push(action(17, "Song Request", "Uses rawInput (or ytmRequestQuery), with results routed to the originating platform.", SONG_REQUEST, false, references));
+    // Append only: existing imported action IDs and five moderator commands stay stable.
+    for (n, name, cmd) in [(18, "Show Desktop Lyrics", "lyrics_show"), (19, "Hide Desktop Lyrics", "lyrics_hide"), (20, "Toggle Desktop Lyrics", "lyrics_toggle")] {
+        actions.push(action(n, name, "Controls the desktop lyric overlay; no chat trigger is assigned.", &control(json!({"cmd":cmd}), false), false, references));
+    }
+    for (n, name, arg, cmd, max) in [(21, "Set Lyrics Theme", "ytmLyricsTheme", "lyrics_theme", "7"), (22, "Set Lyrics Profile", "ytmLyricsProfile", "lyrics_profile", "3")] {
+        let body = LYRIC_SELECT.replace("__ARG__", arg).replace("__CMD__", cmd).replace("__MAX__", max);
+        actions.push(action(n, name, &format!("Set {arg} to an integer from 0 to {max}; no chat trigger is assigned."), &body, false, references));
+    }
     let defaults = [(2, "!np", "Now playing"), (3, "!pp", "Play / pause"), (4, "!skip", "Next"), (8, "!vol", "Set volume"), (17, "!sr", "Song Request")];
     let mut commands = Vec::new();
     for (n, alias, title) in defaults {
@@ -162,8 +171,8 @@ fn package(references: &[String]) -> Value {
         "meta": {
             "name": "ytm-rs Streamer.bot integration",
             "author": "ytm-rs contributors",
-            "version": "1.2.1",
-            "description": "18 actions, five moderator chat commands and a preconfigured local WebSocket client with both triggers. Connect ytm-rs after importing.",
+            "version": "1.3.0",
+            "description": "23 actions, five moderator chat commands and a preconfigured local WebSocket client with both triggers. Connect ytm-rs after importing.",
             "autoRunAction": null,
             "minimumVersion": null
         },
@@ -251,7 +260,7 @@ mod tests {
         let result: Value = serde_json::from_str(&decoded).unwrap();
         assert_eq!(result, package(&references));
         let actions = result["data"]["actions"].as_array().unwrap();
-        assert_eq!(actions.len(), 18);
+        assert_eq!(actions.len(), 23);
         let commands = result["data"]["commands"].as_array().unwrap();
         assert_eq!(commands.len(), 5);
         for (i, (n, alias)) in [(2, "!np"), (3, "!pp"), (4, "!skip"), (8, "!vol"), (17, "!sr")].into_iter().enumerate() {

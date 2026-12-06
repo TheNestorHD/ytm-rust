@@ -274,10 +274,12 @@ mod tests {
     #[test]
     fn every_default_is_a_distinct_valid_combination() {
         let d = Bindings::default();
-        // Recognize song starts unset.
-        assert_eq!(d.get(Cmd::Recognize), "");
-        assert!(keycaps(d.get(Cmd::Recognize)).is_empty());
-        for cmd in Cmd::ALL.into_iter().filter(|c| *c != Cmd::Recognize) {
+        // New shortcuts remain unset on upgrade.
+        for cmd in [Cmd::Recognize, Cmd::DesktopLyrics] {
+            assert_eq!(d.get(cmd), "");
+            assert!(keycaps(d.get(cmd)).is_empty());
+        }
+        for cmd in Cmd::ALL.into_iter().filter(|c| !d.get(*c).is_empty()) {
             let hotkey: HotKey = d.get(cmd).parse().unwrap();
             assert!(safe_to_grab(hotkey.mods));
             assert_eq!(d.used_by(hotkey, cmd), None);

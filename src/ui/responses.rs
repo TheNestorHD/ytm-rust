@@ -192,6 +192,7 @@ impl App {
             Cmd::VolumeUp => self.nudge_volume(true),
             Cmd::VolumeDown => self.nudge_volume(false),
             Cmd::SetVolume(v) => self.audio.ramp_volume(v.clamp(0.0, 1.0)),
+            Cmd::Lyrics(command) => self.lyric_overlay.apply(command),
             Cmd::Like(v) => {
                 // Asked for outright: holding the heart is for clicks that might slip.
                 if let Some(action) = self.heard_like_action(v.unwrap_or(!self.heard_liked())) {
