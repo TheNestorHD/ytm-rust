@@ -143,18 +143,16 @@ pub enum FileFormat {
     Mp3K128,
     Mp3K192,
     Mp3K256,
-    Mp3K320,
 }
 
 impl FileFormat {
-    pub const ALL: [Self; 6] = [Self::Aac, Self::Opus, Self::Mp3K128, Self::Mp3K192, Self::Mp3K256, Self::Mp3K320];
+    pub const ALL: [Self; 5] = [Self::Aac, Self::Opus, Self::Mp3K128, Self::Mp3K192, Self::Mp3K256];
 
     pub fn mp3_bitrate(self) -> Option<u32> {
         match self {
             Self::Mp3K128 => Some(128),
             Self::Mp3K192 => Some(192),
             Self::Mp3K256 => Some(256),
-            Self::Mp3K320 => Some(320),
             _ => None,
         }
     }
@@ -166,11 +164,14 @@ impl FileFormat {
             Self::Mp3K128 => "mp3_128",
             Self::Mp3K192 => "mp3_192",
             Self::Mp3K256 => "mp3_256",
-            Self::Mp3K320 => "mp3_320",
         }
     }
 
     pub fn from_key(key: &str) -> Self {
+        // Preserve the old preference as High quality; never rewrite saved MP3 files.
+        if key == "mp3_320" {
+            return Self::Mp3K256;
+        }
         Self::ALL.into_iter().find(|f| f.key() == key).unwrap_or(Self::Aac)
     }
 }
@@ -1047,11 +1048,11 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
 /// Returns the file. `stands_for`: the music video `t` is the song version of.
 #[cfg(test)]
 pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
-    save_with_format(t, audio, duration_ms, loudness_db, cover, stands_for, list, format())
+    save_with_format(t, audio, duration_ms, loudness_db, cover, stands_for, list, format(), None)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn save_with_format(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>, selected: FileFormat) -> anyhow::Result<PathBuf> {
+pub fn save_with_format(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>, selected: FileFormat, ffmpeg: Option<&Path>) -> anyhow::Result<PathBuf> {
     // One save at a time: two songs of the same name would otherwise both find it free,
     // and two lists of the same name the same folder.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1108,7 +1109,8 @@ pub fn save_with_format(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: 
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(kbps) = mp3 {
         let result = (|| -> anyhow::Result<()> {
-            crate::mp3::encode(&audio, &part, kbps)?;
+            let binary = ffmpeg.ok_or_else(|| anyhow::anyhow!("FFmpeg was not prepared for MP3 conversion"))?;
+            crate::mp3::encode(binary, &audio, &part, kbps)?;
             crate::mp3::tag(&part, t, cover)?;
             std::fs::rename(&part, &path)?;
             Ok(())
@@ -1309,13 +1311,16 @@ mod tests {
 
     #[test]
     fn mp3_format_preferences_round_trip() {
-        for (format, bitrate) in [(FileFormat::Mp3K128, 128), (FileFormat::Mp3K192, 192), (FileFormat::Mp3K256, 256), (FileFormat::Mp3K320, 320)] {
+        for (format, bitrate) in [(FileFormat::Mp3K128, 128), (FileFormat::Mp3K192, 192), (FileFormat::Mp3K256, 256)] {
             assert_eq!(FileFormat::from_key(format.key()), format);
             assert_eq!(format.mp3_bitrate(), Some(bitrate));
         }
         assert_eq!(FileFormat::Aac.mp3_bitrate(), None);
         assert_eq!(FileFormat::Opus.mp3_bitrate(), None);
         assert_eq!(FileFormat::from_key("unknown"), FileFormat::Aac);
+        assert_eq!(FileFormat::from_key("mp3_320"), FileFormat::Mp3K256);
+        assert_eq!(FileFormat::from_key("mp3_320").key(), "mp3_256");
+        assert_eq!(FileFormat::ALL.len(), 5);
     }
     use crate::model::Link;
 

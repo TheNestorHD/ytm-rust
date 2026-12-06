@@ -4,7 +4,7 @@ Experimental branch only; keep upstream main intact. Base: ytm-rs 0.4.1, commit 
 
 ## MP3 (first experimental implementation)
 
-Settings > Downloads > File format now includes MP3 at 128, 192, 256 and 320 kbps. The existing M4A/Opus paths are unchanged. FFmpeg with libmp3lame must be installed and discoverable via PATH or the explicit YTM_FFMPEG executable path. It is launched only for conversion. Use only media you are authorized to download and convert. Source audio is converted with additional loss, not upgraded to a higher fidelity.
+Settings > Downloads > File format offers Low (128 kbps), Medium (192 kbps) and High (256 kbps) MP3 quality presets. The former mp3_320 preference migrates to High; existing files are unchanged. The M4A/Opus paths are unchanged. On Windows x64, FFmpeg is prepared on demand if no existing executable is available. See [FFmpeg management](ffmpeg.md) for the pinned distribution, integrity checks and platform limitations. Use only media you are authorized to download and convert. Source audio is converted with additional loss, not upgraded to a higher fidelity.
 
 The download index continues to reference one file per song; existing downloads are reused rather than automatically converted. The new selection applies to new downloads. Local MP3 files use the existing native Rodio MP3 decoder; ID3 cover art and lyrics use Lofty. Timestamped lyrics are stored as LRC text in USLT; this is not a binary SYLT implementation.
 
@@ -15,7 +15,7 @@ The updater's default GitHub endpoints target this fork rather than upstream. Th
 - cargo test --locked
 - cargo clippy --locked --all-targets -- -D warnings
 - cargo build --release --locked on Windows
-- Test MP3 from AAC and Opus source at all four rates, title/artists/album/cover and lyric updates, offline play, seek, gapless, unavailable FFmpeg and corrupt input, duplicate names, cancellation, disk full and playlist downloads.
+- Test MP3 from AAC and Opus source at all three quality presets, title/artists/album/cover and lyric updates, offline play, seek, gapless, unavailable FFmpeg and corrupt input, duplicate names, cancellation, disk full and playlist downloads.
 - Compare long-running memory/CPU/GPU to the original; verify no converter process remains after a download.
 - Test M4A and Opus unchanged. Do not merge to main until verified.
 

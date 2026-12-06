@@ -14,8 +14,8 @@ impl Drop for Scratch {
     }
 }
 
-pub fn encode(audio: &[u8], output: &Path, kbps: u32) -> anyhow::Result<()> {
-    anyhow::ensure!(matches!(kbps, 128 | 192 | 256 | 320), "unsupported MP3 bitrate");
+pub fn encode(binary: &Path, audio: &[u8], output: &Path, kbps: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(matches!(kbps, 128 | 192 | 256), "unsupported MP3 bitrate");
     // Unique private work directory; never pass media URLs, cookies or credentials
     // to the converter. The caller owns the output's temporary file and final rename.
     let dir = std::env::temp_dir().join(format!("ytm-mp3-{}", uuid::Uuid::new_v4()));
@@ -23,7 +23,6 @@ pub fn encode(audio: &[u8], output: &Path, kbps: u32) -> anyhow::Result<()> {
     let scratch = Scratch(dir);
     let input = scratch.0.join("input.audio");
     std::fs::write(&input, audio)?;
-    let binary = std::env::var_os("YTM_FFMPEG").filter(|v| !v.is_empty()).unwrap_or_else(|| "ffmpeg".into());
     let mut command = Command::new(binary);
     #[cfg(windows)]
     {
@@ -36,7 +35,7 @@ pub fn encode(audio: &[u8], output: &Path, kbps: u32) -> anyhow::Result<()> {
         .arg(format!("{kbps}k"))
         .args(["-id3v2_version", "3", "-f", "mp3"])
         .arg(output);
-    let result = command.output().context("MP3 conversion requires FFmpeg with libmp3lame (PATH or YTM_FFMPEG)")?;
+    let result = command.output().context("could not launch FFmpeg for MP3 conversion")?;
     anyhow::ensure!(result.status.success(), "FFmpeg MP3 conversion failed: {}", String::from_utf8_lossy(&result.stderr).chars().take(500).collect::<String>());
     anyhow::ensure!(std::fs::metadata(output)?.len() > 0, "FFmpeg produced an empty MP3");
     Ok(())

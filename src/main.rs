@@ -24,6 +24,7 @@ mod deeplink;
 mod destination;
 mod discord;
 mod downloads;
+mod ffmpeg;
 mod hotkeys;
 mod images;
 mod jam;

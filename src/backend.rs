@@ -2779,6 +2779,13 @@ impl Backend {
             return Ok((path, false));
         }
         let selected = crate::downloads::format();
+        // Only a new MP3 download needs a converter. Prepare it before downloading
+        // the audio, outside the blocking save/tag locks and off the UI thread.
+        let ffmpeg = if selected.mp3_bitrate().is_some() {
+            Some(crate::ffmpeg::ensure(&self.http(), self.data_dir()).await?)
+        } else {
+            None
+        };
         let opus = selected == crate::downloads::FileFormat::Opus;
         let (source, s) = self.resolve(&t.id, if opus || selected.mp3_bitrate().is_some() { Want::Opus } else { Want::Aac }).await?;
         log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
@@ -2810,7 +2817,7 @@ impl Backend {
                 Err(e) => log::debug!("download {}: no play count: {e:#}", t.id),
             }
         }
-        let path = tokio::task::spawn_blocking(move || crate::downloads::save_with_format(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref(), selected)).await??;
+        let path = tokio::task::spawn_blocking(move || crate::downloads::save_with_format(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref(), selected, ffmpeg.as_deref())).await??;
         Ok((path, true))
     }
 

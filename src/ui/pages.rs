@@ -2849,10 +2849,9 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         let label = |f: FileFormat| match f {
             FileFormat::Aac => tr!("settings-file-format-aac"),
             FileFormat::Opus => tr!("settings-file-format-opus"),
-            FileFormat::Mp3K128 => "MP3 (128 kbps)",
-            FileFormat::Mp3K192 => "MP3 (192 kbps)",
-            FileFormat::Mp3K256 => "MP3 (256 kbps)",
-            FileFormat::Mp3K320 => "MP3 (320 kbps)",
+            FileFormat::Mp3K128 => tr!("settings-file-format-mp3-low"),
+            FileFormat::Mp3K192 => tr!("settings-file-format-mp3-medium"),
+            FileFormat::Mp3K256 => tr!("settings-file-format-mp3-high"),
         };
         let now = crate::downloads::format();
         setting_row(ui, tr!("settings-file-format"), Some(tr!("settings-file-format-desc")), |ui| {
@@ -2869,6 +2868,11 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         });
         if now.mp3_bitrate().is_some() {
             ui.label(tr!("settings-file-format-mp3-note"));
+            if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+                ui.label(tr!("settings-file-format-mp3-auto-ffmpeg"));
+            } else {
+                ui.label(tr!("settings-file-format-mp3-external-ffmpeg"));
+            }
         }
         if now == FileFormat::Opus {
             divider(ui);
