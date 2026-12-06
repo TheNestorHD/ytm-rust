@@ -22,6 +22,7 @@ mod jam;
 mod karaoke;
 mod lists;
 mod lyric_prefs;
+mod lyric_overlay;
 mod mini;
 mod notes;
 mod presence;
@@ -467,6 +468,7 @@ pub struct App {
     remote_enabled: bool,
     song_requests: song_requests::State,
     plugins: crate::plugins::Manager,
+    lyric_overlay: lyric_overlay::State,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
@@ -1102,6 +1104,7 @@ impl App {
             remote_enabled,
             song_requests: song_requests::State::default(),
             plugins,
+            lyric_overlay: lyric_overlay::State::new(&get("lyrics_overlay").unwrap_or_default()),
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
@@ -1926,7 +1929,7 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
+        if self.lyric_overlay.enabled() || self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
         }
         // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
@@ -2072,6 +2075,7 @@ impl eframe::App for App {
         self.sync_song_requests(ctx);
         self.sync_remote(ctx);
         self.sync_plugins(ctx);
+        lyric_overlay::tick(self, ctx);
         self.sync_tempo();
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
@@ -2145,6 +2149,7 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
         recognize::popout(self, &ctx);
+        lyric_overlay::popout(self, &ctx);
         // In the tray, or minimized: nothing would be seen, so nothing is drawn. eframe skips
         // a minimized window itself, but not one hidden in the tray (it can't tell on Windows
         // or X11), and would otherwise draw the whole window, background and glass included,
@@ -2153,6 +2158,11 @@ impl eframe::App for App {
             return;
         }
         let screen = ctx.content_rect();
+        // eframe shares its clear color across viewports. Repaint the root's
+        // original opaque base when the floating window requires an alpha clear.
+        if self.lyric_overlay.enabled() && !self.mini.pill_showing() && crate::backdrop::active() == crate::backdrop::Backdrop::None {
+            ui.painter().rect_filled(screen, 0.0, egui::Color32::from_rgb(12, 12, 12));
+        }
 
         self.sync_look();
         let look = self.look();
@@ -2176,12 +2186,13 @@ impl eframe::App for App {
             self.chrome_applied = Some(String::new());
         }
         // With the lyrics look picked from another theme, whose font may be another too.
-        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
+        let overlay_font = self.lyric_overlay.font_for_chrome();
+        let chrome = format!("{}|{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default(), overlay_font.unwrap_or_default());
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
             }
-            theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look));
+            theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look), overlay_font);
             self.chrome_applied = Some(chrome);
         }
         let accent = self.accent_color();
@@ -2617,6 +2628,7 @@ impl eframe::App for App {
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
         storage.set_string("lua_plugin_prefs", self.plugins.prefs_json());
+        storage.set_string("lyrics_overlay", self.lyric_overlay.saved());
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());

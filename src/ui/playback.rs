@@ -42,7 +42,7 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         // OBS uses the same existing extras pipeline even when the native
         // romanization toggle is off. Untimed lyrics never appear in OBS.
-        let show_roman = self.show_roman || (l.sync != crate::lyrics::Sync::None && self.plugins.needs_overlay());
+        let show_roman = self.show_roman || (l.sync != crate::lyrics::Sync::None && (self.plugins.needs_overlay() || self.lyric_overlay.enabled()));
         if !(show_roman || self.show_trans) {
             return;
         }

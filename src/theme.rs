@@ -1160,11 +1160,14 @@ pub fn effective_font(theme_font: &str) -> String {
 /// The family key for a font name: a bundled face, "choice" for the installed font the
 /// listener picked (once loaded), else Inter.
 fn font_key(name: &str) -> &'static str {
-    let name = effective_font(name);
-    if let Some(k) = lyric_key(&name) {
+    named_font_key(&effective_font(name))
+}
+
+fn named_font_key(name: &str) -> &'static str {
+    if let Some(k) = lyric_key(name) {
         return k;
     }
-    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(&name);
+    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(name);
     if CHOICE.read().unwrap().as_ref().is_some_and(named) {
         return "choice";
     }
@@ -1196,6 +1199,13 @@ pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text
     let key = font_key(name);
     let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
     family(key, weight, size)
+}
+
+pub fn overlay_font_for(name: &str, bold: bool, size: f32, text: &str) -> FontId {
+    if fonts_generation() == 0 { return FontId::proportional(size); }
+    let key = named_font_key(name);
+    let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
+    family(key, if bold { crate::preset::Weight::Bold } else { crate::preset::Weight::Regular }, size)
 }
 
 fn lacks_letters(key: &str, text: &str) -> bool {
@@ -1372,8 +1382,9 @@ fn load_choice(ui_font: &str, others: &[&str]) {
     let wanted = |n: &str| !n.is_empty() && lyric_key(n).is_none() && !n.eq_ignore_ascii_case("inter");
     let ui_name = effective_font(ui_font);
     let mut extras: Vec<String> = Vec::new();
-    for other in others {
-        let n = effective_font(other);
+    for (i, other) in others.iter().enumerate() {
+        // The third requested family is the independent overlay font.
+        let n = if i >= 2 { (*other).to_owned() } else { effective_font(other) };
         if wanted(&n) && !n.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&n)) {
             extras.push(n);
         }
@@ -1680,14 +1691,16 @@ fn map(path: impl AsRef<std::path::Path>) -> Option<&'static [u8]> {
 /// Apply a theme preset's chrome: how strong glass surfaces are and how round
 /// buttons, pills and fields are.
 /// `lyrics`: the lyrics look in use, another theme's when the listener picked one.
-pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle) {
+pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle, overlay_font: Option<&str>) {
     GLASS.store(p.chrome.glass.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let dim = crate::preset::hex(&p.app.text_dim).unwrap_or(TEXT_DIM);
     DIM.store(u32::from_le_bytes(dim.to_array()), std::sync::atomic::Ordering::Relaxed);
     TEXT_OVER.store(crate::preset::hex(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     FADE.store(p.app.ui_fade_secs.map_or(1.0, |s| (s / 0.18).clamp(0.3, 3.0)).to_bits(), std::sync::atomic::Ordering::Relaxed);
     install_style(ctx);
-    install_fonts(ctx, &p.app.font, &[&p.lyrics.font, &lyrics.font]);
+    let mut others = vec![p.lyrics.font.as_str(), lyrics.font.as_str()];
+    if let Some(font) = overlay_font { others.push(font); }
+    install_fonts(ctx, &p.app.font, &others);
 }
 
 /// Linux: tell the window the pages' light or dark, once a frame (only a change is sent). An

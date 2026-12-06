@@ -391,7 +391,7 @@ impl App {
                     .map(|(_, _, _, extras)| extras.roman.as_slice());
                 Some((id.as_str(), lyrics, t, roman))
             });
-            self.plugins.publish_overlay(&snap, position.as_millis().min(u64::MAX as u128) as u64, self.audio.status.speed(), lyric);
+            self.plugins.publish_overlay(&snap, position.as_millis().min(u64::MAX as u128) as u64, self.audio.status.speed(), lyric, &self.lyric_overlay.prefs.obs);
         }
         for remote in &web_remotes {
             let state = crate::plugins::WebPlayerState {

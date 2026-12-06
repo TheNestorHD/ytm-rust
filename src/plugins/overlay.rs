@@ -81,41 +81,41 @@ impl Config {
 /// poll. The browser can advance smoothly between samples and preview the next line.
 #[derive(Clone, Debug, Serialize)]
 pub struct LyricLine {
-    key: String,
-    clock_ms: i32,
-    advance_ms: i32,
-    lines: Vec<LyricCue>,
-    credit: Option<LyricCredit>,
+    pub(crate) key: String,
+    pub(crate) clock_ms: i32,
+    pub(crate) advance_ms: i32,
+    pub(crate) lines: Vec<LyricCue>,
+    pub(crate) credit: Option<LyricCredit>,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct LyricCue {
-    index: usize,
-    start_ms: i32,
-    end_ms: i32,
-    text: String,
-    parts: Vec<LyricPart>,
-    roman: Option<RomanLine>,
+pub(crate) struct LyricCue {
+    pub(crate) index: usize,
+    pub(crate) start_ms: i32,
+    pub(crate) end_ms: i32,
+    pub(crate) text: String,
+    pub(crate) parts: Vec<LyricPart>,
+    pub(crate) roman: Option<RomanLine>,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct RomanLine {
-    text: String,
-    parts: Vec<LyricPart>,
+pub(crate) struct RomanLine {
+    pub(crate) text: String,
+    pub(crate) parts: Vec<LyricPart>,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct LyricPart {
-    start_ms: i32,
-    duration_ms: i32,
-    text: String,
+pub(crate) struct LyricPart {
+    pub(crate) start_ms: i32,
+    pub(crate) duration_ms: i32,
+    pub(crate) text: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct LyricCredit {
-    label: &'static str,
-    url: String,
-    submitter: Option<(String, String)>,
+pub(crate) struct LyricCredit {
+    pub(crate) label: &'static str,
+    pub(crate) url: String,
+    pub(crate) submitter: Option<(String, String)>,
 }
 
 /// Prefer the provider's romanization, then the player's existing aligned extras.
@@ -141,18 +141,29 @@ fn roman_line(line: &crate::lyrics::Line, original: &str, fallback: Option<&str>
 
 impl LyricLine {
     pub(super) fn from_lyrics(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, advance_ms: i32, roman: Option<&[Option<String>]>) -> Self {
+        Self::window(id, lyrics, clock_ms, advance_ms, roman, 1)
+    }
+
+    pub(crate) fn from_profile(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, advance_ms: i32, roman: Option<&[Option<String>]>) -> Self {
+        Self::window(id, lyrics, clock_ms, advance_ms, roman, 2)
+    }
+
+    fn window(id: &str, lyrics: &crate::lyrics::Lyrics, clock_ms: i32, advance_ms: i32, roman: Option<&[Option<String>]>, previous: usize) -> Self {
         let advance_ms = normalize_lyric_advance(advance_ms);
         let clock_ms = clock_ms.saturating_add(advance_ms);
         // Keep one previous sung line and several upcoming ones; skip instrumental
         // markers, but preserve their timing gaps. Never send the whole lyrics file.
         let sung = |line: &crate::lyrics::Line| !line.instrumental && (!line.text.trim().is_empty() || line.parts.iter().any(|p| !p.text.trim().is_empty()));
         let current = lyrics.lines.iter().rposition(|l| sung(l) && l.start <= clock_ms);
-        let from = current.map_or(0, |n| lyrics.lines[..n].iter().rposition(sung).unwrap_or(n));
-        let lines = lyrics.lines.iter().enumerate().skip(from).filter(|(_, l)| sung(l)).take(5).map(|(index, line)| {
+        let mut from = current.unwrap_or(0);
+        for _ in 0..previous {
+            if let Some(n) = lyrics.lines[..from].iter().rposition(sung) { from = n; } else { break; }
+        }
+        let lines = lyrics.lines.iter().enumerate().skip(from).filter(|(_, l)| sung(l)).take(3 + previous * 2).map(|(index, line)| {
             let text: String = crate::lyrics::line_words(line).chars().take(768).collect();
             // Use original word timing where possible. Fall back to a line-wide
             // estimated sweep for complex/background-vocal or exceptionally long lines.
-            let parts = if !line.parts.is_empty() && line.parts.len() <= 96
+            let parts = if lyrics.sync == crate::lyrics::Sync::Word && !line.parts.is_empty() && line.parts.len() <= 96
                 && !line.parts.iter().any(|p| p.bg)
                 && line.parts.iter().map(|p| p.text.len()).sum::<usize>() <= 2048
             {
@@ -179,12 +190,19 @@ impl LyricLine {
 }
 
 #[derive(Serialize)]
+pub(super) struct StyledFrame<'a> {
+    pub(super) style: &'a crate::lyric_overlay::Style,
+    pub(super) lyric: Option<LyricLine>,
+}
+
+#[derive(Serialize)]
 struct Frame<'a> {
     snapshot: &'a Snapshot,
     position_ms: u64,
     speed: f32,
     lyric: Option<&'a LyricLine>,
     config: &'a Config,
+    profiles: &'a [Option<StyledFrame<'a>>; crate::lyric_overlay::PROFILES],
 }
 
 #[derive(Clone)]
@@ -197,10 +215,10 @@ pub(super) struct Handle {
 impl Handle {
     pub(super) fn base(&self) -> &str { &self.base }
 
-    pub(super) fn publish(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyric: Option<&LyricLine>) {
-        let frame = Frame { snapshot: snap, position_ms, speed, lyric, config: &self.config };
+    pub(super) fn publish(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyric: Option<&LyricLine>, profiles: &[Option<StyledFrame<'_>>; crate::lyric_overlay::PROFILES]) {
+        let frame = Frame { snapshot: snap, position_ms, speed, lyric, config: &self.config, profiles };
         if let Ok(json) = serde_json::to_string(&frame)
-            && json.len() <= 64 * 1024
+            && json.len() <= 512 * 1024
             && let Ok(mut state) = self.state.try_lock()
         {
             *state = Arc::from(json);

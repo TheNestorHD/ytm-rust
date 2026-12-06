@@ -22,10 +22,11 @@ pub enum Cmd {
     VolumeUp,
     VolumeDown,
     Recognize,
+    DesktopLyrics,
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 6] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize];
+    pub const ALL: [Cmd; 7] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize, Self::DesktopLyrics];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -35,6 +36,7 @@ impl Cmd {
             Self::VolumeUp => crate::tr!("window-keyboard-volume-up"),
             Self::VolumeDown => crate::tr!("window-keyboard-volume-down"),
             Self::Recognize => crate::tr!("recognize-song"),
+            Self::DesktopLyrics => crate::tr!("settings-lyric-overlay-desktop"),
         }
     }
 }
@@ -49,6 +51,7 @@ pub struct Bindings {
     volume_up: String,
     volume_down: String,
     recognize: String,
+    desktop_lyrics: String,
 }
 
 impl Default for Bindings {
@@ -62,6 +65,7 @@ impl Default for Bindings {
             volume_down: combo("Minus"),
             // None until it's set: a combination taken from every app on upgrade isn't asked for.
             recognize: String::new(),
+            desktop_lyrics: String::new(),
         }
     }
 }
@@ -75,6 +79,7 @@ impl Bindings {
             Cmd::VolumeUp => &self.volume_up,
             Cmd::VolumeDown => &self.volume_down,
             Cmd::Recognize => &self.recognize,
+            Cmd::DesktopLyrics => &self.desktop_lyrics,
         }
     }
 
@@ -86,6 +91,7 @@ impl Bindings {
             Cmd::VolumeUp => &mut self.volume_up,
             Cmd::VolumeDown => &mut self.volume_down,
             Cmd::Recognize => &mut self.recognize,
+            Cmd::DesktopLyrics => &mut self.desktop_lyrics,
         };
         *slot = combo;
     }

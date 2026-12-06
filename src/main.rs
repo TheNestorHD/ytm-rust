@@ -39,6 +39,7 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod lyric_overlay;
 mod lyrics_cache;
 mod m4a;
 mod mp3;

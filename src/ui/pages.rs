@@ -2918,6 +2918,7 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Lyrics: the better-lyrics extension's options.
 fn settings_lyrics(app: &mut App, ui: &mut Ui) {
+    super::lyric_overlay::settings(app, ui);
     settings_section(ui, tr!("settings-lyrics"), None, None, |ui| {
         setting_row(ui, tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), |ui| {
             toggle(ui, &mut app.show_roman, tr!("settings-romanization"));

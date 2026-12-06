@@ -3,7 +3,7 @@
 //! in-process interpreter for trusted scripts, NOT a hostile-code security boundary.
 
 mod host;
-mod overlay;
+pub(crate) mod overlay;
 mod web_remote;
 pub mod streamerbot;
 pub use web_remote::{Command as WebCommand, Handle as WebRemoteHandle, Pairing as WebPairing, PlayerState as WebPlayerState};
@@ -453,7 +453,7 @@ impl Manager {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
     }
 
-    pub fn publish_overlay(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyrics: Option<(&str, &crate::lyrics::Lyrics, i32, Option<&[Option<String>]>)>) {
+    pub fn publish_overlay(&self, snap: &Snapshot, position_ms: u64, speed: f32, lyrics: Option<(&str, &crate::lyrics::Lyrics, i32, Option<&[Option<String>]>)>, styles: &[Option<crate::lyric_overlay::Style>; crate::lyric_overlay::PROFILES]) {
         for entry in &self.entries {
             let Some(w) = entry.worker.as_ref().filter(|w| w.accepting()) else { continue; };
             let Some(bridge) = &w.overlay else { continue; };
@@ -461,8 +461,20 @@ impl Manager {
             // Pick the timed lines using the compensated clock, not the native clock.
             // Each plugin keeps its own preference; no window is shared across offsets.
             let lyric = lyrics.map(|(id, lyrics, clock_ms, roman)| overlay::LyricLine::from_lyrics(id, lyrics, clock_ms, advance, roman));
-            bridge.publish(snap, position_ms, speed, lyric.as_ref());
+            let profiles = std::array::from_fn(|n| styles[n].as_ref().map(|style| overlay::StyledFrame {
+                style,
+                lyric: lyrics.map(|(id, lyrics, clock_ms, roman)| overlay::LyricLine::from_profile(id, lyrics, clock_ms, style.offset_ms, roman)),
+            }));
+            bridge.publish(snap, position_ms, speed, lyric.as_ref(), &profiles);
         }
+    }
+
+    /// Fragments select a local browser profile without adding HTTP endpoints.
+    pub fn lyrics_url(&self, profile: usize) -> Option<String> {
+        if profile >= crate::lyric_overlay::PROFILES { return None; }
+        self.entries.iter().filter_map(|e| e.worker.as_ref()).filter(|w| w.accepting()).find_map(|w| w.overlay.as_ref()).map(|h| {
+            if profile == 0 { format!("{}/lyrics", h.base()) } else { format!("{}/lyrics#profile={profile}", h.base()) }
+        })
     }
 
     pub fn open_folder(&self) -> anyhow::Result<()> {
