@@ -40,3 +40,8 @@ In Settings > Plugins > OBS Overlays, the OBS lyrics offset slider adjusts the l
 ## Romanized lyrics
 
 For synchronized lines written in non-Latin scripts, the overlay displays the original text and its romanized reading below it, both in the current and upcoming line. Provider-supplied readings take priority; otherwise it reuses the app's existing romanization/translation cache and request pipeline, including when native romanization is off. Timed romanizations retain their real timestamps; untimed readings follow the line visually without fabricated word timings. Missing or non-Latin readings are omitted. Romanization availability depends on the original providers and existing translation service, not all languages or songs are guaranteed. Ordinary Latin lyrics are unchanged. The extra line is smaller and fitted to the browser source height; use a taller source if the text is especially long. Untimed songs remain completely transparent. Existing Lua files, settings, URLs and offset are unchanged.
+
+
+## Experimental 0.4.3 lyric profiles
+
+See [the shared desktop/OBS lyric theme editor](lyrics-overlays-0.4.3.md). Existing browser source URLs remain compatible; the new style slots use browser fragments.
