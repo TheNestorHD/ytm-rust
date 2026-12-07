@@ -130,6 +130,8 @@ impl Prefs {
             .and_then(|v| v.get("layout_version").and_then(serde_json::Value::as_u64)) != Some(2)
         {
             p.geometry = None;
+            migrate_untouched_preset(&mut p.desktop);
+            for s in p.obs.iter_mut().flatten() { migrate_untouched_preset(s); }
         }
         p.layout_version = 2;
         p.desktop.normalize();
@@ -141,6 +143,30 @@ impl Prefs {
         p
     }
 }
+/// Preserve customized themes. Users who selected an unmodified early preview
+/// preset automatically receive the redesigned visual values on upgrade.
+fn migrate_untouched_preset(s: &mut Style) {
+    let mut old = Style {
+        preset: s.preset.min(PRESETS-1), font:"Inter".into(), size:42.0, bold:true, italic:false,
+        active:[255,255,255],inactive:[166,171,185],highlight:[255,210,87],background:[0,0,0],
+        background_opacity:0,outline:1.0,outline_color:[0,0,0],shadow:true,shadow_color:[0,0,0],
+        align:1,lines:3,spacing:4.0,padding:12.0,animation:2,karaoke:false,
+        offset_ms:s.offset_ms,hide_paused:s.hide_paused,show_roman:s.show_roman,show_meta:s.show_meta,
+        show_cover:s.show_cover,fps:s.fps
+    };
+    match old.preset {
+        0=>{old.lines=1;old.size=36.0;old.animation=0;}
+        2=>{old.karaoke=true;old.size=46.0;}
+        3=>{old.lines=1;old.background_opacity=65;old.size=36.0;old.animation=1;}
+        4=>{old.background=[43,53,73];old.background_opacity=70;old.outline=0.0;}
+        5=>{old.active=[242,184,255];old.highlight=[126,242,255];old.inactive=[180,129,217];old.outline_color=[97,33,149];old.outline=2.0;old.karaoke=true;}
+        6=>{old.font="Courier New".into();old.active=[133,255,130];old.inactive=[75,156,77];old.background=[15,24,15];old.background_opacity=80;old.animation=0;}
+        7=>{old.font="Georgia".into();old.italic=true;old.bold=false;old.active=[255,237,205];old.inactive=[180,171,153];old.animation=1;}
+        _=>{}
+    }
+    if *s==old {s.select_preset(old.preset);}
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ThemeFile { version: u8, style: Style }

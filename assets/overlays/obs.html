@@ -31,21 +31,21 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 #lyrics{position:relative;width:100%;height:100%;text-align:center;--lyric-lit:#fff;--lyric-dim:rgba(255,255,255,.48)}
 #lyric-stage{position:absolute;inset:3px 18px 5px;overflow:hidden}
 #lyrics.has-credit #lyric-stage{bottom:22px}
-.lyric-row{position:absolute;left:50%;top:105%;width:100%;max-height:49%;overflow:hidden;transform:translate(-50%,-50%) scale(.72);opacity:0;font-size:min(var(--lyric-size),28vh);line-height:1.12;font-weight:750;white-space:pre-wrap;overflow-wrap:anywhere;filter:drop-shadow(0 2px 4px #000) drop-shadow(0 1px 5px #000);transition:top 340ms cubic-bezier(.2,.75,.25,1),transform 340ms cubic-bezier(.2,.75,.25,1),opacity 290ms ease;will-change:transform,opacity,top}
+.lyric-row{position:absolute;left:50%;top:105%;width:100%;height:49%;max-height:49%;display:flex;flex-direction:column;justify-content:center;overflow:hidden;transform:translate(-50%,-50%) scale(.72);opacity:0;font-size:min(var(--lyric-size),28vh);line-height:1.12;font-weight:750;white-space:pre-wrap;overflow-wrap:anywhere;filter:drop-shadow(0 2px 4px #000) drop-shadow(0 1px 5px #000);transition:top 340ms cubic-bezier(.2,.75,.25,1),transform 340ms cubic-bezier(.2,.75,.25,1),opacity 290ms ease;will-change:transform,opacity,top}
 .lyric-row[data-role="current"]{top:30%;transform:translate(-50%,-50%) scale(1);opacity:1}
 .lyric-row[data-role="next"]{top:76%;transform:translate(-50%,-50%) scale(.83);opacity:.85}
 .lyric-row[data-role="exit"]{top:-2%;transform:translate(-50%,-50%) scale(.72);opacity:0}
 .lyric-word{--sweep:0%;background:linear-gradient(to right,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%);background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;white-space:pre-wrap}
 .lyric-original:dir(rtl) .lyric-word{background-image:linear-gradient(to left,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%)}
-.lyric-original{line-height:1.12}
+.lyric-original{line-height:1.18;flex:none;min-width:0;overflow-wrap:anywhere;word-break:break-word}
 .lyric-row.has-roman{font-size:min(var(--lyric-size),20vh)}
-.lyric-roman{font-size:.58em;font-weight:560;line-height:1.12;margin-top:.11em;color:var(--lyric-dim);overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
+.lyric-roman{flex:none;min-width:0;font-size:.55em;font-weight:500;line-height:1.15;margin-top:.11em;color:var(--lyric-dim);overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
 .lyric-row[data-role="current"] .lyric-roman{color:var(--lyric-lit)}
 #credit{position:absolute;bottom:3px;left:0;right:0;font-size:12px;color:#ddd;text-shadow:0 2px 4px #000}
 #credit a{color:inherit;text-decoration:none}
 
 #lyrics.custom #lyric-stage{border-radius:8px;inset:var(--pad,12px);background:var(--lyric-bg,transparent)}
-#lyrics.custom .lyric-row{top:var(--slot,105%);max-height:var(--row-height,33%);font-size:min(var(--lyric-size),var(--row-font,25vh));font-family:var(--lyric-font),Arial,sans-serif;font-weight:var(--lyric-weight,750);font-style:var(--lyric-italic,normal);text-align:var(--lyric-align,center);-webkit-text-stroke:var(--lyric-outline,0px) var(--lyric-outline-color,#000);paint-order:stroke fill;filter:var(--lyric-shadow,none);transform:translate(-50%,-50%) scale(var(--row-scale,1));opacity:0;transition:top var(--lyric-transition,340ms) ease,transform var(--lyric-transition,340ms) ease,opacity var(--lyric-transition,340ms) ease}
+#lyrics.custom .lyric-row{top:var(--slot,105%);height:var(--row-height,33%);max-height:var(--row-height,33%);font-size:min(var(--lyric-size),var(--row-font,25vh));font-family:var(--lyric-font),'Segoe UI',Arial,sans-serif;font-weight:var(--lyric-weight,750);font-style:var(--lyric-italic,normal);text-align:var(--lyric-align,center);-webkit-text-stroke:var(--lyric-outline,0px) var(--lyric-outline-color,#000);paint-order:stroke fill;filter:var(--lyric-shadow,none);transform:translate(-50%,-50%) scale(var(--row-scale,1));opacity:0;transition:top var(--lyric-transition,340ms) ease,transform var(--lyric-transition,340ms) ease,opacity var(--lyric-transition,340ms) ease}
 #lyrics.custom .lyric-row[data-role="current"],#lyrics.custom .lyric-row[data-role="other"]{opacity:var(--row-opacity,1)}
 #lyrics.custom .lyric-row[data-role="exit"]{opacity:0;transform:translate(-50%,-80%) scale(.82)}
 #lyrics.custom.anim-fade .lyric-row{transition-property:opacity}
@@ -59,8 +59,8 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 #lyrics.custom.has-credit #lyric-stage{bottom:22px}
 #lyrics.custom .lyric-row[data-role="current"]{--lyric-lit:var(--custom-lit,#fff);--lyric-dim:var(--custom-dim,#aaa)}
 #lyrics.custom .lyric-row:not([data-role="current"]){--lyric-lit:var(--custom-dim,#aaa);--lyric-dim:var(--custom-dim,#aaa)}
-#lyrics.custom .lyric-row .lyric-word{background:none;color:var(--lyric-lit)}
-#lyrics.custom.karaoke .lyric-row[data-role="current"] .lyric-word{background-image:linear-gradient(90deg,var(--custom-highlight,#ffda65) var(--sweep,0%),var(--custom-lit,#fff) var(--sweep,0%));color:transparent;-webkit-text-stroke:0 transparent;-webkit-background-clip:text;background-clip:text}
+#lyrics.custom .lyric-row .lyric-word{background:none;color:var(--lyric-lit);-webkit-text-fill-color:var(--lyric-lit)}
+#lyrics.custom.karaoke .lyric-row[data-role="current"] .lyric-word{background-image:linear-gradient(90deg,var(--custom-highlight,#ffda65) var(--sweep,0%),var(--custom-lit,#fff) var(--sweep,0%));color:transparent;-webkit-text-fill-color:transparent;-webkit-text-stroke:0 transparent;-webkit-background-clip:text;background-clip:text}
 </style>
 </head>
 <body>
@@ -155,14 +155,25 @@ function fitRow(row){
   row.needsFit=false;
   row.el.style.removeProperty("font-size");
   const base=parseFloat(getComputedStyle(row.el).fontSize);
-  const maxHeight=row.el.clientHeight;
-  if(maxHeight>0&&row.el.scrollHeight>maxHeight+1){
-    const fitted=Math.max(12,Math.floor(base*maxHeight/row.el.scrollHeight));
-    row.el.style.fontSize=fitted+"px";
-    // Wrapping changes nonlinearly; make one bounded correction if needed.
-    if(row.el.scrollHeight>row.el.clientHeight+1&&row.el.clientHeight>0){
-      row.el.style.fontSize=Math.max(12,Math.floor(fitted*row.el.clientHeight/row.el.scrollHeight))+"px";
-    }
+  const maxHeight=row.el.clientHeight-3;
+  const maxWidth=row.el.clientWidth-3;
+  if(maxHeight<=0||maxWidth<=0){row.needsFit=true;return}
+  const contents=()=>{
+    const original=row.el.firstElementChild;
+    const romanVisible=!row.roman.hidden&&getComputedStyle(row.roman).display!=="none";
+    return {
+      h:original.offsetHeight+(romanVisible?row.roman.offsetHeight+parseFloat(getComputedStyle(row.roman).marginTop||0):0),
+      w:Math.max(original.scrollWidth,romanVisible?row.roman.scrollWidth:0)
+    };
+  };
+  // Measure the complete multiline text and romanization, not a clipped row.
+  // Font size is a maximum; wrapping and a bounded shrink pass fit the whole line.
+  let size=base;
+  for(let i=0;i<10;i++){
+    const m=contents();
+    if((m.h<=maxHeight&&m.w<=maxWidth)||size<=2)break;
+    size=Math.max(2,Math.floor(size*Math.min(.92,maxHeight/Math.max(1,m.h),maxWidth/Math.max(1,m.w))*.96*2)/2);
+    row.el.style.fontSize=size+"px";
   }
 }
 function makeRow(cue,key,role,animate){
@@ -179,7 +190,7 @@ function makeRow(cue,key,role,animate){
   rows.set(key,row);return row;
 }
 window.addEventListener("resize",()=>{for(const row of rows.values())row.needsFit=true});
-function setRole(row,role){if(row.role!==role){row.role=role;row.el.dataset.role=role}}
+function setRole(row,role){if(row.role!==role){row.role=role;row.el.dataset.role=role;row.needsFit=true}}
 function highlight(row,now){
   for(const w of [...row.words,...row.romanWords]){
     const p=w.duration>0?clamp((now-w.start)/w.duration,0,1):Number(now>=w.start);
@@ -243,7 +254,19 @@ function renderLyrics(now,animate=true){
     if(center>=0){
       const first=Math.max(0,center-Math.floor((count-1)/2));
       const chosen=cues.slice(first,first+count);
-      chosen.forEach((cue,slot)=>desired.set(keyFor(cue),{cue,role:cue===current?"current":"other",slot,total:chosen.length}));
+      const maxLines=clamp(Math.floor(stage.clientHeight/27),1,5);
+      while(chosen.length>maxLines){if(chosen[0]!==current)chosen.shift();else chosen.pop()}
+      const n=chosen.length;
+      const gap=Math.min(clamp(Number(lyricStyle.spacing)||0,0,24),stage.clientHeight/Math.max(1,n*5));
+      const total=chosen.reduce((sum,c)=>sum+(c===current?2.6:1),0);
+      const available=Math.max(1,stage.clientHeight-gap*Math.max(0,n-1));
+      let y=0;
+      for(const cue of chosen){
+        const isCurrent=cue===current;
+        const height=available*(isCurrent?2.6:1)/Math.max(1,total);
+        desired.set(keyFor(cue),{cue,role:isCurrent?"current":"other",top:y+height/2,height});
+        y+=height+gap;
+      }
     }
     css(stage,"visibility",desired.size?"visible":"hidden");
   }else{
@@ -261,15 +284,16 @@ function renderLyrics(now,animate=true){
     setRole(row,item.role);
     syncRoman(row,item.cue.roman);
     if(lyricStyle){
-      const n=item.total||1,spacing=clamp(Number(lyricStyle.spacing)||0,0,24);
-      const slot="calc("+((item.slot+.5)*100/n)+"% + "+((item.slot-(n-1)/2)*spacing)+"px)";
-      const height="calc("+(100/n)+"% - "+spacing+"px)";
+      const current=item.role==="current";
+      const slot=item.top.toFixed(2)+"px";
+      const height=Math.max(1,item.height-3).toFixed(2)+"px";
       if(row.el.style.getPropertyValue("--row-height")!==height)row.needsFit=true;
       css(row.el,"--slot",slot);
       css(row.el,"--row-height",height);
-      css(row.el,"--row-font",(90/n)+"vh");
-      css(row.el,"--row-scale",item.role==="current"?"1":".76");
-      css(row.el,"--row-opacity",item.role==="current"?"1":".72");
+      css(row.el,"--row-font",Math.max(2,(Number(lyricStyle.size)||38)*(current?1:.64))+"px");
+      css(row.el,"--row-scale","1");
+      css(row.el,"--row-opacity",current?"1":".78");
+      css(row.el,"font-weight",current&&lyricStyle.bold?"700":"400");
     }
     fitRow(row);
     if(item.role==="current")highlight(row,time);

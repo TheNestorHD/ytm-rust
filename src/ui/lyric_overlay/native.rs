@@ -39,7 +39,7 @@ impl Controller {
                 Ok(Err(e)) => Some(format!("Desktop Lyrics: {e:#}")),
                 Err(_) => Some("Desktop Lyrics: software painter stopped unexpectedly".into()),
             };
-            if let Some(error) = error {
+            if let Some(error) = error.filter(|_| !stopped.load(Ordering::Relaxed)) {
                 log::error!("{error}");
                 feedback.lock().unwrap_or_else(|e|e.into_inner()).error=Some(error);
                 ctx.request_repaint();
@@ -149,6 +149,7 @@ impl Surface {
             };
             let previous=SelectObject(dc,HGDIOBJ(bitmap.0));
             if bits.is_null()||previous.0.is_null()||previous.0 as isize == -1 {
+                if !previous.0.is_null() && previous.0 as isize != -1 { SelectObject(dc,previous); }
                 let _=DeleteObject(HGDIOBJ(bitmap.0));let _=DeleteDC(dc);
                 anyhow::bail!("cannot select desktop overlay DIB");
             }
@@ -345,7 +346,7 @@ fn run(latest:&Latest,stop:&AtomicBool,rx:&crossbeam_channel::Receiver<()>,feedb
         }
         if window.is_none(){window=Some(Window::new(g)?);was_down=down;}
         let win=window.as_ref().unwrap();
-        let dpi=(unsafe{GetDpiForWindow(win.0)} as f32/96.0).clamp(1.0,4.0);
+        let dpi=(unsafe{GetDpiForWindow(win.0)} as f32/96.0).clamp(0.75,4.0);
         if editing!=was_editing{win.edit(editing);was_editing=editing;}
         let mouse=cursor();
         if editing && down && !was_down {

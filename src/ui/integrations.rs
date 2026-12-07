@@ -378,7 +378,7 @@ impl App {
         if self.plugins.needs_overlay() {
             let position = self.audio.status.position_smooth();
             let lyric = self.lyrics.as_ref().and_then(|(id, set)| {
-                if self.playing_id() != Some(id.as_str()) { return None; }
+                if self.buffering || self.playing_id() != Some(id.as_str()) { return None; }
                 let lyrics = set.get(self.lyric_prefs.choose(id, set)?)?;
                 if lyrics.sync == crate::lyrics::Sync::None { return None; }
                 let pos = position.as_secs_f64() - self.audio.status.lyric_latency().as_secs_f64();

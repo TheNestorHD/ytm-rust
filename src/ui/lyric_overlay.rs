@@ -370,6 +370,7 @@ fn color_row(ui: &mut Ui,name: &str,value: &mut [u8;3]) {
 fn preview(ui: &mut Ui, style: &Style) {
     // Same measured layout as the actual native overlay. A representative,
     // intentionally long wrapped lyric is included to expose bad sizing.
+    widgets::note(ui,tr!("settings-lyric-overlay-preview"),theme::regular(13.0),theme::text_dim());
     ui.add_space(8.0);
     let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),210.0),egui::Sense::hover());
     let p=ui.painter();
