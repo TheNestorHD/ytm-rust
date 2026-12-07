@@ -31,26 +31,29 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 #lyrics{position:relative;width:100%;height:100%;text-align:center;--lyric-lit:#fff;--lyric-dim:rgba(255,255,255,.48)}
 #lyric-stage{position:absolute;inset:3px 18px 5px;overflow:hidden}
 #lyrics.has-credit #lyric-stage{bottom:22px}
-.lyric-row{position:absolute;left:50%;top:105%;width:100%;height:49%;max-height:49%;display:flex;flex-direction:column;justify-content:center;overflow:hidden;transform:translate(-50%,-50%) scale(.72);opacity:0;font-size:min(var(--lyric-size),28vh);line-height:1.12;font-weight:750;white-space:pre-wrap;overflow-wrap:anywhere;filter:drop-shadow(0 2px 4px #000) drop-shadow(0 1px 5px #000);transition:top 340ms cubic-bezier(.2,.75,.25,1),transform 340ms cubic-bezier(.2,.75,.25,1),opacity 290ms ease;will-change:transform,opacity,top}
+.lyric-row{position:absolute;left:50%;top:105%;width:100%;max-height:49%;overflow:hidden;transform:translate(-50%,-50%) scale(.72);opacity:0;font-size:min(var(--lyric-size),28vh);line-height:1.12;font-weight:750;white-space:pre-wrap;overflow-wrap:anywhere;filter:drop-shadow(0 2px 4px #000) drop-shadow(0 1px 5px #000);transition:top 340ms cubic-bezier(.2,.75,.25,1),transform 340ms cubic-bezier(.2,.75,.25,1),opacity 290ms ease;will-change:transform,opacity,top}
 .lyric-row[data-role="current"]{top:30%;transform:translate(-50%,-50%) scale(1);opacity:1}
 .lyric-row[data-role="next"]{top:76%;transform:translate(-50%,-50%) scale(.83);opacity:.85}
 .lyric-row[data-role="exit"]{top:-2%;transform:translate(-50%,-50%) scale(.72);opacity:0}
 .lyric-word{--sweep:0%;background:linear-gradient(to right,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%);background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;white-space:pre-wrap}
 .lyric-original:dir(rtl) .lyric-word{background-image:linear-gradient(to left,var(--lyric-lit) 0 var(--sweep),var(--lyric-dim) var(--sweep) 100%)}
-.lyric-original{line-height:1.18;flex:none;min-width:0;overflow-wrap:anywhere;word-break:break-word}
+.lyric-original{line-height:1.12}
 .lyric-row.has-roman{font-size:min(var(--lyric-size),20vh)}
-.lyric-roman{flex:none;min-width:0;font-size:.55em;font-weight:500;line-height:1.15;margin-top:.11em;color:var(--lyric-dim);overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
+.lyric-roman{font-size:.58em;font-weight:560;line-height:1.12;margin-top:.11em;color:var(--lyric-dim);overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
 .lyric-row[data-role="current"] .lyric-roman{color:var(--lyric-lit)}
 #credit{position:absolute;bottom:3px;left:0;right:0;font-size:12px;color:#ddd;text-shadow:0 2px 4px #000}
 #credit a{color:inherit;text-decoration:none}
 
 #lyrics.custom #lyric-stage{border-radius:8px;inset:var(--pad,12px);background:var(--lyric-bg,transparent)}
-#lyrics.custom .lyric-row{width:calc(100% - 8px);top:var(--slot,105%);height:var(--row-height,33%);max-height:var(--row-height,33%);font-size:min(var(--lyric-size),var(--row-font,25vh));font-family:var(--lyric-font),'Segoe UI',Arial,sans-serif;font-weight:var(--lyric-weight,750);font-style:var(--lyric-italic,normal);text-align:var(--lyric-align,center);-webkit-text-stroke:var(--lyric-outline,0px) var(--lyric-outline-color,#000);paint-order:stroke fill;filter:var(--lyric-shadow,none);transform:translate(-50%,-50%) scale(var(--row-scale,1));opacity:0;transition:top var(--lyric-transition,340ms) ease,transform var(--lyric-transition,340ms) ease,opacity var(--lyric-transition,340ms) ease}
+#lyrics.custom .lyric-row{display:flex;flex-direction:column;justify-content:center;width:calc(100% - 8px);top:var(--slot,105%);height:var(--row-height,33%);max-height:var(--row-height,33%);font-size:min(var(--lyric-size),var(--row-font,25vh));font-family:var(--lyric-font),'Segoe UI',Arial,sans-serif;font-weight:var(--lyric-weight,750);font-style:var(--lyric-italic,normal);text-align:var(--lyric-align,center);-webkit-text-stroke:var(--lyric-outline,0px) var(--lyric-outline-color,#000);paint-order:stroke fill;filter:var(--lyric-shadow,none);transform:translate(-50%,-50%) scale(var(--row-scale,.72));opacity:0;transition:top var(--lyric-transition,340ms) cubic-bezier(.2,.75,.25,1),transform var(--lyric-transition,340ms) cubic-bezier(.2,.75,.25,1),opacity var(--lyric-transition,340ms) ease}
 #lyrics.custom .lyric-row[data-role="current"],#lyrics.custom .lyric-row[data-role="other"]{opacity:var(--row-opacity,1)}
 #lyrics.custom .lyric-row[data-role="exit"]{opacity:0;transform:translate(-50%,-80%) scale(.82)}
 #lyrics.custom.anim-fade .lyric-row{transition-property:opacity}
 #lyrics.custom.anim-zoom .lyric-row{transition-property:opacity,transform}
-#lyrics.custom.anim-slide .lyric-row{transition-property:opacity,top}
+#lyrics.custom.anim-slide .lyric-row{transition-property:top,transform,opacity}
+#lyrics.custom.anim-slide .lyric-row[data-role="exit"]{top:-2%;transform:translate(-50%,-50%) scale(.72)}
+#lyrics.custom .lyric-original{line-height:1.18;flex:none;min-width:0;overflow-wrap:anywhere;word-break:break-word}
+#lyrics.custom .lyric-roman{flex:none;min-width:0;font-size:.55em;font-weight:500;line-height:1.15}
 #lyrics.custom.anim-none .lyric-row{transition:none}
 #lyrics.custom .lyric-roman:not([hidden]){display:var(--roman-display,block)}
 #lyrics.custom #lyric-meta:not([hidden]){position:absolute;top:2px;left:8px;right:8px;display:flex;align-items:center;justify-content:center;gap:8px;font:13px Arial,sans-serif;color:var(--custom-dim,#aaa);z-index:2;pointer-events:none}
@@ -60,8 +63,8 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 #lyrics.custom .lyric-row[data-role="current"]{--lyric-lit:var(--custom-lit,#fff);--lyric-dim:var(--custom-dim,#aaa)}
 #lyrics.custom .lyric-row:not([data-role="current"]){--lyric-lit:var(--custom-dim,#aaa);--lyric-dim:var(--custom-dim,#aaa)}
 #lyrics.custom .lyric-row .lyric-word{background:none;color:var(--lyric-lit);-webkit-text-fill-color:var(--lyric-lit)}
-#lyrics.custom.karaoke .lyric-row[data-role="current"] .lyric-word{background-image:linear-gradient(90deg,var(--custom-highlight,#ffda65) var(--sweep,0%),var(--custom-lit,#fff) var(--sweep,0%));color:transparent;-webkit-text-fill-color:transparent;-webkit-text-stroke:0 transparent;-webkit-background-clip:text;background-clip:text}
-#lyrics.custom.karaoke .lyric-row[data-role="current"] .lyric-original:dir(rtl) .lyric-word{background-image:linear-gradient(270deg,var(--custom-highlight,#ffda65) var(--sweep,0%),var(--custom-lit,#fff) var(--sweep,0%))}
+#lyrics.custom.sweep .lyric-row[data-role="current"] .lyric-word{background-image:linear-gradient(90deg,var(--sweep-lit,#fff) var(--sweep,0%),var(--sweep-dim,#aaa) var(--sweep,0%));color:transparent;-webkit-text-fill-color:transparent;-webkit-text-stroke:0 transparent;-webkit-background-clip:text;background-clip:text}
+#lyrics.custom.sweep .lyric-row[data-role="current"] .lyric-original:dir(rtl) .lyric-word{background-image:linear-gradient(270deg,var(--sweep-lit,#fff) var(--sweep,0%),var(--sweep-dim,#aaa) var(--sweep,0%))}
 </style>
 </head>
 <body>
@@ -83,6 +86,9 @@ const $=id=>document.getElementById(id);
 const kind=location.pathname.split("/").pop();
 const profileMatch=/^#profile=([1-3])$/.exec(location.hash);
 const profileIndex=profileMatch?Number(profileMatch[1]):0;
+// Keep a non-destructive route to the proven original layout even if slot zero
+// has a custom theme. The fragment never reaches the local server.
+const forceLegacy=location.hash==="#legacy";
 let lyricStyle=null,styleSignature="",lastLyricPaint=0;
 const names={"now-playing":"now-playing","cover":"cover","progress":"progress-only","lyrics":"lyrics"};
 const root=$("root"),stage=$("lyric-stage");
@@ -123,11 +129,20 @@ function reanchor(old,value,now,rate,reset){
 function clearLyrics(){for(const row of rows.values())row.el.remove();rows.clear()}
 function keyFor(cue){return timeline.key+"|"+cue.index+"|"+cue.start_ms+"|"+cue.text}
 function splitTimed(cue){
-  if(Array.isArray(cue.parts)&&cue.parts.length)return cue.parts;
-  // Custom karaoke profiles use a single visual line sweep when there are
-  // no word timings. Never invent per-word timestamps. Legacy is unchanged.
-  return [{text:String(cue.text||""),start_ms:cue.start_ms,
-    duration_ms:lyricStyle?.karaoke?Math.max(0,cue.end_ms-cue.start_ms):0}];
+  if(Array.isArray(cue.parts)&&cue.parts.length&&(!lyricStyle||lyricStyle.karaoke))return cue.parts;
+  // Classic OBS visual sweep across the actual line interval. These are
+  // display-only estimates, not provider word timestamps. Timed karaoke
+  // retains the provider's original word and syllable durations.
+  const words=String(cue.text||"").match(/\s+|\S+/gu)||[];
+  const weight=words.reduce((n,w)=>n+(/^\s+$/u.test(w)?0:Array.from(w).length),0)||1;
+  const duration=Math.max(1,cue.end_ms-cue.start_ms);
+  let cursor=0;
+  return words.map(word=>{
+    const count=/^\s+$/u.test(word)?0:Array.from(word).length;
+    const start_ms=cue.start_ms+duration*cursor/weight;
+    cursor+=count;
+    return {text:word,start_ms,duration_ms:duration*count/weight};
+  });
 }
 function appendWords(el,parts){
   const words=[];
@@ -147,14 +162,30 @@ function syncRoman(row,roman){
   row.el.classList.toggle("has-roman",!!signature);
   hidden(row.roman,!signature);
   if(signature){
-    if(Array.isArray(roman.parts)&&roman.parts.length)row.romanWords=appendWords(row.roman,roman.parts);
-    else if(lyricStyle?.karaoke)row.romanWords=appendWords(row.roman,[{text:String(roman.text),
-      start_ms:row.startMs,duration_ms:Math.max(0,row.endMs-row.startMs)}]);
+    if(lyricStyle&&(lyricStyle.karaoke||lyricStyle.animation===2))
+      row.romanWords=appendWords(row.roman,splitTimed({text:roman.text,parts:roman.parts,start_ms:row.startMs,end_ms:row.endMs}));
+    else if(Array.isArray(roman.parts)&&roman.parts.length)row.romanWords=appendWords(row.roman,roman.parts);
     else row.roman.textContent=String(roman.text);
   }
   row.needsFit=true;
 }
+function fitLegacyRow(row){
+  if(!row.needsFit)return;
+  row.needsFit=false;
+  row.el.style.removeProperty("font-size");
+  const base=parseFloat(getComputedStyle(row.el).fontSize);
+  const maxHeight=row.el.clientHeight;
+  if(maxHeight>0&&row.el.scrollHeight>maxHeight+1){
+    const fitted=Math.max(12,Math.floor(base*maxHeight/row.el.scrollHeight));
+    row.el.style.fontSize=fitted+"px";
+    // Wrapping changes nonlinearly; make one bounded correction if needed.
+    if(row.el.scrollHeight>row.el.clientHeight+1&&row.el.clientHeight>0){
+      row.el.style.fontSize=Math.max(12,Math.floor(fitted*row.el.clientHeight/row.el.scrollHeight))+"px";
+    }
+  }
+}
 function fitRow(row){
+  if(!lyricStyle){fitLegacyRow(row);return}
   if(!row.needsFit)return;
   row.needsFit=false;
   row.el.style.removeProperty("font-size");
@@ -194,7 +225,7 @@ function makeRow(cue,key,role,animate){
   rows.set(key,row);return row;
 }
 window.addEventListener("resize",()=>{for(const row of rows.values())row.needsFit=true});
-function setRole(row,role){if(row.role!==role){row.role=role;row.el.dataset.role=role;row.needsFit=true}}
+function setRole(row,role){if(row.role!==role){row.role=role;row.el.dataset.role=role;if(lyricStyle)row.needsFit=true}}
 function highlight(row,now){
   for(const w of [...row.words,...row.romanWords]){
     const p=w.duration>0?clamp((now-w.start)/w.duration,0,1):Number(now>=w.start);
@@ -211,7 +242,7 @@ function updateStyle(style,t){
   if(signature!==styleSignature){styleSignature=signature;clearLyrics()}
   lyricStyle=style||null;
   lyrics.classList.toggle("custom",!!style);
-  lyrics.classList.toggle("karaoke",!!style?.karaoke);
+  lyrics.classList.toggle("sweep",!!style&&(style.karaoke||style.animation===2));
   for(const [i,name] of ["none","fade","slide","zoom"].entries())lyrics.classList.toggle("anim-"+name,!!style&&style.animation===i);
   lyrics.classList.toggle("has-meta",!!(style?.show_meta||style?.show_cover));
   hidden($("lyric-meta"),!(style?.show_meta||style?.show_cover));
@@ -231,6 +262,8 @@ function updateStyle(style,t){
   css(lyrics,"--custom-lit",rgbColor(s.active,"#fff"));
   css(lyrics,"--custom-dim",rgbColor(s.inactive,"#aaa"));
   css(lyrics,"--custom-highlight",rgbColor(s.highlight,"#ffda65"));
+  css(lyrics,"--sweep-lit",rgbColor(s.karaoke?s.highlight:s.active,"#fff"));
+  css(lyrics,"--sweep-dim",rgbColor(s.karaoke?s.active:s.inactive,"#aaa"));
   css(lyrics,"--lyric-outline",clamp(Number(s.outline)||0,0,4)+"px");
   css(lyrics,"--lyric-outline-color",rgbColor(s.outline_color,"#000"));
   css(lyrics,"--lyric-shadow",s.shadow?"drop-shadow(1px 2px 4px "+rgbColor(s.shadow_color,"#000")+")":"none");
@@ -294,8 +327,9 @@ function renderLyrics(now,animate=true){
       if(row.el.style.getPropertyValue("--row-height")!==height)row.needsFit=true;
       css(row.el,"--slot",slot);
       css(row.el,"--row-height",height);
-      css(row.el,"--row-font",Math.max(2,(Number(lyricStyle.size)||38)*(current?1:.64))+"px");
-      css(row.el,"--row-scale","1");
+      const zoom=lyricStyle.animation===2||lyricStyle.animation===3;
+      css(row.el,"--row-font",Math.max(2,(Number(lyricStyle.size)||38)*(current?1:(zoom ? .80 : .64)))+"px");
+      css(row.el,"--row-scale",current||!zoom?"1":".83");
       css(row.el,"--row-opacity",current?"1":".78");
       css(row.el,"font-weight",current&&lyricStyle.bold?"700":"400");
     }
@@ -319,7 +353,7 @@ function apply(data){
   if(document.body.className!==theme)document.body.className=theme;
   if(/^#[0-9a-fA-F]{6}$/.test(c.accent))css(document.documentElement,"--accent",c.accent);
   css(document.documentElement,"--lyric-size",clamp(Number(c.lyrics_size)||42,24,72)+"px");
-  const selected=kind==="lyrics"?data.profiles?.[profileIndex]:null;
+  const selected=kind==="lyrics"&&!forceLegacy?data.profiles?.[profileIndex]:null;
   if(kind==="lyrics")updateStyle(selected?.style,t);
   const allowed=!!t&&s.state!=="idle"&&!((selected?.style?.hide_paused??c.hide_paused)&&s.state!=="playing");
   if(!allowed){show(false);if(kind==="lyrics"&&(!t||changed)){clearLyrics();timeline=null;lyricClock=null}return}
@@ -369,8 +403,10 @@ function updateClock(now){
     for(const id of ["elapsed","elapsed2"])text(id,clock(pos));
     for(const id of ["total","total2"])text(id,duration?clock(duration):"–");
   }else if(kind==="lyrics"){
-    const fps=lyricStyle&&[15,30,60].includes(lyricStyle.fps)?lyricStyle.fps:60;
-    if(now-lastLyricPaint>=1000/fps-.5){lastLyricPaint=now;renderLyrics(now)}
+    if(!lyricStyle){renderLyrics(now)}else{
+      const fps=[15,30,60].includes(lyricStyle.fps)?lyricStyle.fps:60;
+      if(now-lastLyricPaint>=1000/fps-.5){lastLyricPaint=now;renderLyrics(now)}
+    }
   }
   requestAnimationFrame(updateClock);
 }

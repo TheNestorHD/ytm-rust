@@ -47,3 +47,9 @@ For synchronized lines written in non-Latin scripts, the overlay displays the or
 See [the shared desktop/OBS lyric theme editor](lyrics-overlays-0.4.3.md). Existing browser source URLs remain compatible; the new style slots use browser fragments.
 
 The redesigned editor is on Settings > Plugins > OBS Overlays. Desktop Lyrics is installed separately from Manage plugins. See [layered desktop overlay and fitting tests](lyrics-overlays-0.4.3.md).
+
+## 0.4.3 animation regression fix
+
+The existing lyrics URL uses the original 0.4.2 two-row layout and progressive sweep whenever the Default custom theme is disabled. To use that original look without deleting a saved custom theme, append `#legacy` to the existing lyrics URL. Custom profiles (`#profile=1` to `#profile=3`) keep their own settings and line counts. The Slide animation restores scrolling, scaling and fading together. It also keeps the original line-duration visual sweep when real-word highlighting is off; real-word karaoke uses provider timings, with a visual interpolation for line-synced sources. The display estimates are not provider word timestamps. No desktop renderer, plugin settings, ports or tokens changed.
+
+Refresh the OBS browser source cache after rebuilding the app. Test the embedded page's state/role/timing logic without external dependencies using `node tests/obs-overlay-regression.mjs`. This uses a DOM double; visual CEF testing is still necessary.
