@@ -188,7 +188,7 @@ impl Software {
         let rect=Rect::from_min_size(Pos2::ZERO,egui::vec2(w as f32/dpi,h as f32/dpi));
         let mut raw=egui::RawInput{screen_rect:Some(rect),..Default::default()};
         if let Some(v)=raw.viewports.get_mut(&egui::ViewportId::ROOT){v.native_pixels_per_point=Some(dpi);}
-        let out=self.ctx.run_ui(raw,|ui|{
+        let mut out=self.ctx.run_ui(raw,|ui|{
             paint(ui,rect,&f.style,&f.timeline,time,&f.meta);
             if editing {
                 let p=ui.painter();
@@ -199,7 +199,8 @@ impl Software {
                 p.rect_filled(Rect::from_min_max(rect.max-Vec2::splat(20.0),rect.max),3.0,Color32::from_rgb(107,182,255));
             }
         });
-        for (id,deltas) in out.textures_delta.set {
+        // Consume deltas in place: TexturesDelta checks for unapplied work in Drop.
+        for (id,deltas) in out.textures_delta.set.drain() {
             for delta in deltas {
                 let ImageData::Color(image)=delta.image;
                 if let Some([x,y])=delta.pos {
@@ -225,7 +226,7 @@ impl Software {
                 }
             }
         }
-        for id in out.textures_delta.free {self.textures.remove(&id);}
+        for id in out.textures_delta.free.drain() {self.textures.remove(&id);}
     }
 }
 fn edge(a:Pos2,b:Pos2,p:Pos2)->f32{(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)}

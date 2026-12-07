@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn long_current_lyric_fits_default_small_window() {
         let ctx=egui::Context::default();
-        let _=ctx.run_ui(egui::RawInput::default(),|ui|{
+        let mut out=ctx.run_ui(egui::RawInput::default(),|ui|{
             let cue=LyricCue{index:0,start_ms:0,end_ms:3000,text:"A very long line with several more words than will fit on one line at the default font size, including an unbrokenwordunbrokenwordunbrokenword.".into(),parts:vec![],roman:None};
             let style=Style::default();
             let area=egui::vec2(610.0,78.0);
@@ -547,11 +547,13 @@ mod tests {
             assert!(fit.height<=area.y+0.1,"{} exceeds {}",fit.height,area.y);
             assert!(fit.main.size().x<=area.x+0.1);
         });
+        // No renderer in these layout-only tests; explicitly discard texture work.
+        out.textures_delta.clear();
     }
     #[test]
     fn long_original_and_romanization_fit_together() {
         let ctx=egui::Context::default();
-        let _=ctx.run_ui(egui::RawInput::default(),|ui|{
+        let mut out=ctx.run_ui(egui::RawInput::default(),|ui|{
             let cue=LyricCue{index:0,start_ms:0,end_ms:3000,text:"A long lyric with another long line to check the actual measured height".into(),parts:vec![],
                 roman:Some(crate::plugins::overlay::RomanLine{text:"A second reading with several additional words and spaces".into(),parts:vec![]})};
             let style=Style::default();
@@ -561,6 +563,8 @@ mod tests {
             assert!(!fitted.roman.as_ref().unwrap().elided);
             assert!(fitted.height<=area.y+0.1);
         });
+        // No renderer in these layout-only tests; explicitly discard texture work.
+        out.textures_delta.clear();
     }
     #[test]
     fn active_slot_gets_the_largest_share() {
