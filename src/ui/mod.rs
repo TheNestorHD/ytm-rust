@@ -1929,7 +1929,7 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.lyric_overlay.enabled() || self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
+        if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
         }
         // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
@@ -2149,7 +2149,6 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
         recognize::popout(self, &ctx);
-        lyric_overlay::popout(self, &ctx);
         // In the tray, or minimized: nothing would be seen, so nothing is drawn. eframe skips
         // a minimized window itself, but not one hidden in the tray (it can't tell on Windows
         // or X11), and would otherwise draw the whole window, background and glass included,
@@ -2158,11 +2157,6 @@ impl eframe::App for App {
             return;
         }
         let screen = ctx.content_rect();
-        // eframe shares its clear color across viewports. Repaint the root's
-        // original opaque base when the floating window requires an alpha clear.
-        if self.lyric_overlay.enabled() && !self.mini.pill_showing() && crate::backdrop::active() == crate::backdrop::Backdrop::None {
-            ui.painter().rect_filled(screen, 0.0, egui::Color32::from_rgb(12, 12, 12));
-        }
 
         self.sync_look();
         let look = self.look();
@@ -2186,7 +2180,7 @@ impl eframe::App for App {
             self.chrome_applied = Some(String::new());
         }
         // With the lyrics look picked from another theme, whose font may be another too.
-        let overlay_font = self.lyric_overlay.font_for_chrome(self.settings_open);
+        let overlay_font = self.lyric_overlay.font_for_chrome(self.settings_open.then_some(self.settings_plugin.as_deref()).flatten());
         let chrome = format!("{}|{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default(), overlay_font.unwrap_or_default());
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
