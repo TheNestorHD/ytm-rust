@@ -52,11 +52,11 @@ pub struct Style {
 }
 impl Default for Style {
     fn default() -> Self {
-        Self { preset: 1, font: "Inter".into(), size: 42.0, bold: true, italic: false,
-            active: [255, 255, 255], inactive: [166, 171, 185], highlight: [255, 210, 87],
-            background: [0, 0, 0], background_opacity: 0, outline: 1.0,
-            outline_color: [0, 0, 0], shadow: true, shadow_color: [0, 0, 0],
-            align: 1, lines: 3, spacing: 4.0, padding: 12.0, animation: 2,
+        Self { preset: 1, font: "Inter".into(), size: 38.0, bold: true, italic: false,
+            active: [249, 249, 251], inactive: [186, 193, 206], highlight: [255, 209, 130],
+            background: [15, 18, 24], background_opacity: 0, outline: 0.75,
+            outline_color: [12, 14, 19], shadow: true, shadow_color: [0, 0, 0],
+            align: 1, lines: 3, spacing: 5.0, padding: 12.0, animation: 2,
             karaoke: false, offset_ms: 800, hide_paused: false, show_roman: true,
             show_meta: false, show_cover: false, fps: 30 }
     }
@@ -65,13 +65,13 @@ impl Style {
     pub fn preset(id: u8) -> Self {
         let mut s = Self { preset: id.min(PRESETS - 1), ..Default::default() };
         match s.preset {
-            0 => { s.lines = 1; s.size = 36.0; s.animation = 0; }
-            2 => { s.karaoke = true; s.size = 46.0; }
-            3 => { s.lines = 1; s.background_opacity = 65; s.size = 36.0; s.animation = 1; }
-            4 => { s.background = [43, 53, 73]; s.background_opacity = 70; s.outline = 0.0; }
-            5 => { s.active = [242, 184, 255]; s.highlight = [126, 242, 255]; s.inactive = [180, 129, 217]; s.outline_color = [97, 33, 149]; s.outline = 2.0; s.karaoke = true; }
-            6 => { s.font = "Courier New".into(); s.active = [133, 255, 130]; s.inactive = [75, 156, 77]; s.background = [15, 24, 15]; s.background_opacity = 80; s.animation = 0; }
-            7 => { s.font = "Georgia".into(); s.italic = true; s.bold = false; s.active = [255, 237, 205]; s.inactive = [180, 171, 153]; s.animation = 1; }
+            0 => { s.lines = 1; s.size = 36.0; s.bold = false; s.outline = 0.75; s.animation = 1; }
+            2 => { s.karaoke = true; s.lines = 2; s.size = 40.0; s.highlight = [255, 215, 128]; s.active = [215, 221, 232]; }
+            3 => { s.lines = 1; s.background_opacity = 0; s.size = 34.0; s.bold = false; s.outline = 1.5; s.animation = 1; }
+            4 => { s.background = [22, 31, 48]; s.background_opacity = 55; s.outline = 0.0; s.lines = 2; s.bold = false; s.size = 36.0; s.padding = 18.0; }
+            5 => { s.active = [233, 245, 255]; s.highlight = [93, 240, 220]; s.inactive = [149, 171, 194]; s.outline_color = [15, 58, 79]; s.outline = 1.0; s.karaoke = true; s.lines = 2; }
+            6 => { s.font = "Consolas".into(); s.bold = false; s.active = [199, 252, 209]; s.inactive = [133, 182, 157]; s.background = [12, 23, 21]; s.background_opacity = 65; s.animation = 0; s.lines = 2; s.size = 32.0; }
+            7 => { s.font = "Georgia".into(); s.italic = true; s.bold = false; s.active = [255, 241, 218]; s.inactive = [196, 184, 169]; s.animation = 1; s.size = 36.0; s.lines = 2; }
             _ => {}
         }
         s
@@ -111,18 +111,27 @@ pub struct Prefs {
     pub obs: [Option<Style>; PROFILES],
     pub geometry: Option<[f32; 4]>,
     pub edit_key: u8,
+    /// Geometry before version 2 was saved in egui points, not desktop pixels.
+    pub layout_version: u8,
 }
 impl Default for Prefs {
     fn default() -> Self {
         let mut desktop = Style::preset(0);
         desktop.hide_paused = true;
         desktop.offset_ms = 0;
-        Self { enabled: false, desktop, obs: Default::default(), geometry: None, edit_key: 0 }
+        Self { enabled: false, desktop, obs: Default::default(), geometry: None, edit_key: 0, layout_version: 2 }
     }
 }
 impl Prefs {
     pub fn load(json: &str) -> Self {
         let mut p: Self = serde_json::from_str(json).unwrap_or_default();
+        // Keep custom styles and timing; old coordinates were in egui points.
+        if !json.is_empty() && serde_json::from_str::<serde_json::Value>(json).ok()
+            .and_then(|v| v.get("layout_version").and_then(serde_json::Value::as_u64)) != Some(2)
+        {
+            p.geometry = None;
+        }
+        p.layout_version = 2;
         p.desktop.normalize();
         for s in p.obs.iter_mut().flatten() { s.normalize(); }
         p.edit_key = p.edit_key.min(2);

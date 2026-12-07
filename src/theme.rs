@@ -1201,6 +1201,15 @@ pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text
     family(key, weight, size)
 }
 
+#[cfg(windows)]
+static OVERLAY_DEFINITIONS: std::sync::Mutex<Option<FontDefinitions>> = std::sync::Mutex::new(None);
+
+/// Arc-backed font data is shared with the independent software painter.
+#[cfg(windows)]
+pub fn overlay_definitions() -> Option<FontDefinitions> {
+    OVERLAY_DEFINITIONS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn overlay_font_for(name: &str, bold: bool, size: f32, text: &str) -> FontId {
     if fonts_generation() == 0 { return FontId::proportional(size); }
     let key = named_font_key(name);
@@ -1653,6 +1662,8 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
             *data = Arc::new(FontData { font, ..(**data).clone() });
         }
     }
+    #[cfg(windows)]
+    { *OVERLAY_DEFINITIONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(defs.clone()); }
     ctx.set_fonts(defs);
 }
 

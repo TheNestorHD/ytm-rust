@@ -1,0 +1,10 @@
+{
+  "id": "desktop-lyrics",
+  "name": "Desktop Lyrics",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Native floating synchronized lyrics. The host owns the transparent window; no network service or browser is started.",
+  "permissions": [
+    "desktop_lyrics"
+  ]
+}

@@ -617,3 +617,15 @@ settings-lyric-overlay-import = Importar tema
 settings-lyric-overlay-saved = Tema guardado
 settings-lyric-overlay-loaded = Tema cargado
 settings-lyric-overlay-move = Arrastrá aquí · tamaño en la esquina
+
+settings-lua-desktop-lyrics = Letras de escritorio
+settings-lua-desktop-lyrics-desc = Instala el plugin nativo de letras flotantes. No abre un navegador ni un servidor.
+settings-lua-desktop-lyrics-permission = Crea una ventana nativa con transparencia por píxel, sin tomar el foco mientras esté habilitado.
+settings-lyric-overlay-profile = Perfil
+settings-lyric-overlay-preset = Tema
+settings-lyric-overlay-preview = Vista previa del estilo
+settings-lyric-overlay-appearance = Tipografía y colores
+settings-lyric-overlay-layout = Diseño y sincronización
+settings-lyric-overlay-actions = Archivos de tema
+settings-lyric-overlay-choose-font = Familia tipográfica
+settings-lyric-overlay-enable-plugin = Habilitá el plugin Letras de escritorio antes de mostrar la ventana.

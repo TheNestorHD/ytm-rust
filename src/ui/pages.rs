@@ -2918,7 +2918,6 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Lyrics: the better-lyrics extension's options.
 fn settings_lyrics(app: &mut App, ui: &mut Ui) {
-    super::lyric_overlay::settings(app, ui);
     settings_section(ui, tr!("settings-lyrics"), None, None, |ui| {
         setting_row(ui, tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), |ui| {
             toggle(ui, &mut app.show_roman, tr!("settings-romanization"));
@@ -3574,6 +3573,21 @@ fn settings_lua_plugins(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
+        setting_row(ui, tr!("settings-lua-desktop-lyrics"), Some(tr!("settings-lua-desktop-lyrics-desc")), |ui| {
+            let installed = app.plugins.name("desktop-lyrics").is_some();
+            ui.add_enabled_ui(cfg!(windows) && !installed, |ui| {
+                if pill(ui, if installed { tr!("settings-lua-installed") } else { tr!("settings-lua-install") }, None, false).clicked() {
+                    match app.plugins.install_desktop_lyrics() {
+                        Ok(()) => {
+                            settings_open(app, SettingsTab::Plugins);
+                            app.settings_plugin = Some("desktop-lyrics".into());
+                        }
+                        Err(e) => app.toast(e.to_string()),
+                    }
+                }
+            });
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-lua-web-remote"), Some(tr!("settings-lua-web-remote-desc")), |ui| {
             let installed = app.plugins.name("remote-control").is_some();
             ui.add_enabled_ui(!running && !installed, |ui| {
@@ -3639,6 +3653,9 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
             if row.permissions.iter().any(|p| p == "obs_overlay") {
                 desc.push_str(&format!("\n{}", tr!("settings-lua-obs-permission")));
             }
+            if row.permissions.iter().any(|p| p == "desktop_lyrics") {
+                desc.push_str(&format!("\n{}", tr!("settings-lua-desktop-lyrics-permission")));
+            }
             if !row.last_log.is_empty() {
                 desc.push_str(&format!("\n{}: {}", tr!("settings-lua-log"), row.last_log));
             }
@@ -3651,8 +3668,10 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
             setting_row(ui, &title, Some(&desc), |ui| {
                 if row.can_start {
                     if pill(ui, tr!("settings-lua-enable"), None, false).clicked() {
-                        if let Err(e) = app.plugins.enable(&row.id) {
-                            app.toast(e.to_string());
+                        match app.plugins.enable(&row.id) {
+                            Ok(()) if row.id == "desktop-lyrics" => app.lyric_overlay.prefs.enabled = true,
+                            Ok(()) => {}
+                            Err(e) => app.toast(e.to_string()),
                         }
                     }
                 } else {
@@ -3811,6 +3830,12 @@ fn settings_lua_detail(app: &mut App, ui: &mut Ui, id: &str) {
                 }
             }
         });
+        if row.permissions.iter().any(|p| p == "desktop_lyrics") {
+            super::lyric_overlay::desktop_settings(app, ui);
+        }
+        if let Some(advance_ms) = row.lyric_advance_ms {
+            super::lyric_overlay::obs_settings(app, ui, id, advance_ms);
+        }
     });
 }
 
@@ -5329,7 +5354,7 @@ fn step_slider(ui: &mut Ui, v: &mut f32, range: (f32, f32, f32), from: Option<f3
 }
 
 /// [`step_slider`] with the fill's start and the double-click's home apart.
-fn step_slider_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), fill_from: Option<f32>, home: Option<f32>, text: impl Fn(f32) -> String, name: &str) -> egui::Response {
+pub(super) fn step_slider_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), fill_from: Option<f32>, home: Option<f32>, text: impl Fn(f32) -> String, name: &str) -> egui::Response {
     let label = |ui: &mut Ui, g: std::sync::Arc<egui::Galley>, w: Option<f32>, color: Color32| {
         let (rect, _) = ui.allocate_exact_size(vec2(w.unwrap_or(g.size().x), 26.0), Sense::hover());
         ui.painter().galley(pos2(rect.right() - g.size().x, rect.center().y - g.size().y / 2.0), g, color);
@@ -5347,7 +5372,7 @@ fn step_slider_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), f
 }
 
 /// Room for a step slider in a settings row: its value, its ends and the track.
-const SLIDER_W: f32 = 310.0;
+pub(super) const SLIDER_W: f32 = 310.0;
 
 /// Just the track and knob of a step slider, `width` wide.
 pub(super) fn slider_track(ui: &mut Ui, v: &mut f32, range: (f32, f32, f32), from: Option<f32>, width: f32, name: &str) -> egui::Response {

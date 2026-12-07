@@ -726,3 +726,15 @@ settings-lyric-overlay-import = Import theme
 settings-lyric-overlay-saved = Theme saved
 settings-lyric-overlay-loaded = Theme loaded
 settings-lyric-overlay-move = Drag here · resize at corner
+
+settings-lua-desktop-lyrics = Desktop Lyrics
+settings-lua-desktop-lyrics-desc = Install the native floating lyrics plugin. No browser or network listener.
+settings-lua-desktop-lyrics-permission = Creates a non-activating, per-pixel transparent native window while enabled.
+settings-lyric-overlay-profile = Profile
+settings-lyric-overlay-preset = Preset
+settings-lyric-overlay-preview = Live style preview
+settings-lyric-overlay-appearance = Typography and colors
+settings-lyric-overlay-layout = Layout and timing
+settings-lyric-overlay-actions = Theme files
+settings-lyric-overlay-choose-font = Font family
+settings-lyric-overlay-enable-plugin = Enable the Desktop Lyrics plugin before showing the window.

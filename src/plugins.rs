@@ -57,7 +57,8 @@ impl Manifest {
         anyhow::ensure!(!self.version.trim().is_empty() && self.version.len() <= 32, "invalid plugin version");
         anyhow::ensure!(self.description.len() <= 512, "plugin description too long");
         anyhow::ensure!(self.api_version == API_VERSION, "unsupported plugin API version");
-        let allowed = ["playback_control", "storage", "obs_overlay", "web_remote", "streamerbot"];
+        let allowed = ["playback_control", "storage", "obs_overlay", "web_remote", "streamerbot", "desktop_lyrics"];
+        anyhow::ensure!(!self.has("desktop_lyrics") || self.id == "desktop-lyrics", "desktop_lyrics is reserved for the bundled desktop plugin");
         let mut seen = std::collections::HashSet::new();
         anyhow::ensure!(self.permissions.len() <= allowed.len() && self.permissions.iter().all(|p| allowed.contains(&p.as_str()) && seen.insert(p)),
             "unsupported or duplicate plugin permission");
@@ -450,6 +451,12 @@ impl Manager {
             && e.worker.as_ref().is_some_and(Worker::accepting))
     }
 
+    /// The native surface is host-owned; the reviewed plugin's worker gates its lifetime.
+    pub fn needs_desktop_lyrics(&self) -> bool {
+        self.entries.iter().any(|e| e.manifest.id == "desktop-lyrics"
+            && e.manifest.has("desktop_lyrics") && e.worker.as_ref().is_some_and(Worker::accepting))
+    }
+
     pub fn needs_overlay(&self) -> bool {
         self.entries.iter().any(|e| e.worker.as_ref().is_some_and(|w| w.accepting() && w.overlay.is_some()))
     }
@@ -471,9 +478,9 @@ impl Manager {
     }
 
     /// Fragments select a local browser profile without adding HTTP endpoints.
-    pub fn lyrics_url(&self, profile: usize) -> Option<String> {
+    pub fn lyrics_url(&self, plugin_id: &str, profile: usize) -> Option<String> {
         if profile >= crate::lyric_overlay::PROFILES { return None; }
-        self.entries.iter().filter_map(|e| e.worker.as_ref()).filter(|w| w.accepting()).find_map(|w| w.overlay.as_ref()).map(|h| {
+        self.entries.iter().filter(|e| e.manifest.id == plugin_id).filter_map(|e| e.worker.as_ref()).filter(|w| w.accepting()).find_map(|w| w.overlay.as_ref()).map(|h| {
             if profile == 0 { format!("{}/lyrics", h.base()) } else { format!("{}/lyrics#profile={profile}", h.base()) }
         })
     }
@@ -551,6 +558,28 @@ impl Manager {
         }
         self.refresh();
         Ok(())
+    }
+
+    pub fn install_desktop_lyrics(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(cfg!(windows), "Desktop Lyrics is supported on Windows");
+        anyhow::ensure!(self.entries.len() < MAX_PLUGINS, "too many plugins");
+        fs::create_dir_all(&self.folder)?;
+        let dir = self.folder.join("desktop-lyrics");
+        fs::create_dir(&dir).map_err(|e| anyhow::anyhow!("Desktop Lyrics folder: {e} (existing files were not overwritten)"))?;
+        let saved = (|| -> anyhow::Result<Entry> {
+            fs::write(dir.join("manifest.json"), include_str!("../examples/plugins/desktop-lyrics/manifest.json"))?;
+            fs::write(dir.join("main.lua"), include_str!("../examples/plugins/desktop-lyrics/main.lua"))?;
+            Entry::load(&dir)
+        })();
+        match saved {
+            Ok(entry) => {
+                // Install just this reviewed entry; don't stop existing workers or rescan their files.
+                self.entries.push(entry);
+                self.entries.sort_by(|a,b| a.manifest.id.cmp(&b.manifest.id));
+                Ok(())
+            }
+            Err(e) => { let _ = fs::remove_dir_all(&dir); Err(e) }
+        }
     }
 
     pub fn install_obs_overlays(&mut self) -> anyhow::Result<()> {
@@ -863,6 +892,14 @@ mod tests {
 
     fn vm(allowed: bool) -> Vm {
         Vm::new(allowed, Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Report::default()))).unwrap()
+    }
+
+    #[test]
+    fn desktop_lyrics_capability_is_reserved_for_bundled_id() {
+        let mut m: Manifest = serde_json::from_str(include_str!("../examples/plugins/desktop-lyrics/manifest.json")).unwrap();
+        assert!(m.validate("desktop-lyrics").is_ok());
+        m.id = "other".into();
+        assert!(m.validate("other").is_err());
     }
 
     #[test]
