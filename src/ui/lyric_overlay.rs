@@ -1,65 +1,180 @@
-//! Opt-in native desktop window and editor for both overlay destinations.
-use super::App;
-use crate::lyric_overlay::{self as model, Prefs, Style};
+//! Host-owned desktop lyrics and themed plugin settings.
+use super::{App, pages, widgets};
+use crate::{lyric_overlay::{self as model, Prefs, Style}, theme};
 use crate::plugins::overlay::{LyricLine, LyricCue};
 use egui::{Color32, Rect, Ui, Vec2};
-use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::sync::Arc;
+#[cfg(windows)]
+use std::{sync::Mutex, time::{Duration, Instant}};
 
+#[cfg(windows)]
+mod native;
+
+#[cfg(windows)]
 #[derive(Default)]
-struct Feedback { geometry: Option<[f32; 4]>, close: bool }
+struct Feedback {
+    geometry: Option<[f32; 4]>,
+    error: Option<String>,
+    url: Option<String>,
+}
 pub(super) struct State {
     pub(super) prefs: Prefs,
-    feedback: Arc<Mutex<Feedback>>,
-    shown: bool,
+    running: bool,
     selected: usize,
     message: String,
+    #[cfg(windows)]
+    worker: Option<native::Controller>,
+    #[cfg(windows)]
+    feedback: Arc<Mutex<Feedback>>,
+    #[cfg(windows)]
+    font_generation: u32,
+    #[cfg(windows)]
+    fonts: Option<Arc<egui::FontDefinitions>>,
+    #[cfg(windows)]
+    geometry_revision: u64,
+    #[cfg(windows)]
+    last_publish: Option<Instant>,
+    #[cfg(windows)]
+    last_key: String,
 }
 impl State {
     pub(super) fn new(json: &str) -> Self {
-        Self { prefs: Prefs::load(json), feedback: Default::default(), shown: false, selected: 0, message: String::new() }
+        Self { prefs: Prefs::load(json), running: false, selected: 0, message: String::new(),
+            #[cfg(windows)] worker: None,
+            #[cfg(windows)] feedback: Default::default(),
+            #[cfg(windows)] font_generation: u32::MAX,
+            #[cfg(windows)] fonts: None,
+            #[cfg(windows)] geometry_revision: 0,
+            #[cfg(windows)] last_publish: None,
+            #[cfg(windows)] last_key: String::new(),
+        }
     }
-    pub(super) fn enabled(&self) -> bool { cfg!(windows) && self.prefs.enabled }
-    pub(super) fn toggle(&mut self) { if cfg!(windows) { self.prefs.enabled = !self.prefs.enabled; } }
+    pub(super) fn enabled(&self) -> bool { cfg!(windows) && self.running && self.prefs.enabled }
+    pub(super) fn toggle(&mut self) {
+        if self.running && cfg!(windows) { self.prefs.enabled = !self.prefs.enabled; }
+    }
     pub(super) fn saved(&self) -> String { serde_json::to_string(&self.prefs).unwrap_or_default() }
-    pub(super) fn font_for_chrome(&self, editing: bool) -> Option<&str> {
-        if self.enabled() || (editing && self.selected == 0) {
+    pub(super) fn font_for_chrome(&self, editing: Option<&str>) -> Option<&str> {
+        if self.enabled() || editing == Some("desktop-lyrics") {
             Some(&self.prefs.desktop.font)
-        } else if editing && self.selected > 0 {
-            self.prefs.obs.get(self.selected - 1).and_then(Option::as_ref).map(|s| s.font.as_str())
+        } else if editing == Some("obs-overlays") {
+            self.prefs.obs.get(self.selected).and_then(Option::as_ref).map(|s| s.font.as_str())
         } else { None }
     }
     pub(super) fn apply(&mut self, command: model::Command) {
         use model::Command;
         match command {
-            Command::Show if cfg!(windows) => self.prefs.enabled = true,
+            Command::Show if cfg!(windows) && self.running => self.prefs.enabled = true,
             Command::Hide => self.prefs.enabled = false,
             Command::Toggle => self.toggle(),
             Command::Theme(id) => self.prefs.desktop.select_preset(id),
             Command::Profile(id) => {
                 if let Some(style) = self.prefs.obs.get(usize::from(id)).and_then(Option::as_ref) {
                     self.prefs.desktop = style.clone();
-                } else {
-                    log::warn!("desktop lyrics: profile {id} has no custom style");
-                }
+                } else { log::warn!("desktop lyrics: profile {id} has no custom style"); }
             }
             _ => {}
         }
     }
+    fn reset_position(&mut self) {
+        self.prefs.geometry = None;
+        #[cfg(windows)] {
+            self.geometry_revision = self.geometry_revision.wrapping_add(1);
+            self.feedback.lock().unwrap_or_else(|e|e.into_inner()).geometry = None;
+            self.last_publish = None;
+        }
+    }
+}
+
+#[cfg(windows)]
+#[derive(Clone)]
+struct Frame {
+    style: Style,
+    timeline: LyricLine,
+    playing: bool,
+    speed: f32,
+    anchor: Instant,
+    meta: String,
+    edit_key: u8,
+    geometry: Option<[f32;4]>,
+    geometry_revision: u64,
+    font_generation: u32,
+    fonts: Option<Arc<egui::FontDefinitions>>,
+}
+#[cfg(windows)]
+impl Frame {
+    fn time(&self) -> i32 {
+        let elapsed = if self.playing { (self.anchor.elapsed().as_secs_f32().min(0.5) * self.speed * 1000.0) as i32 } else { 0 };
+        self.timeline.clock_ms.saturating_add(elapsed)
+    }
 }
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
-    let s = &mut app.lyric_overlay;
-    {
-        let mut feedback = s.feedback.lock().unwrap_or_else(|e| e.into_inner());
-        if feedback.close { s.prefs.enabled = false; feedback.close = false; }
-        if let Some(g) = feedback.geometry.take() { s.prefs.geometry = Some(g); }
-    }
-    if s.enabled() || s.shown {
-        if ctx.input(|i| i.viewport().visible() == Some(false)) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-        }
-        ctx.request_repaint_after(Duration::from_millis(250));
-    }
+    app.lyric_overlay.running = app.plugins.needs_desktop_lyrics();
+    #[cfg(windows)]
+    tick_native(app, ctx);
+    #[cfg(not(windows))]
+    let _ = ctx;
 }
+#[cfg(windows)]
+fn tick_native(app: &mut App, ctx: &egui::Context) {
+    {
+        let s = &mut app.lyric_overlay;
+        let mut feedback = s.feedback.lock().unwrap_or_else(|e|e.into_inner());
+        if let Some(g) = feedback.geometry.take() { s.prefs.geometry = Some(g); }
+        if let Some(url) = feedback.url.take() { ctx.open_url(egui::OpenUrl::new_tab(url)); }
+        if let Some(error) = feedback.error.take() {
+            s.message = error;
+            s.prefs.enabled = false;
+        }
+    }
+    if !app.lyric_overlay.enabled() {
+        let s = &mut app.lyric_overlay;
+        s.worker.take();
+        s.last_key.clear();
+        s.last_publish = None;
+        return;
+    }
+    ctx.request_repaint_after(Duration::from_millis(100));
+    let playing = app.playing() && !app.buffering;
+    let style = app.lyric_overlay.prefs.desktop.clone();
+    // Explicitly clear the frame on loading, untimed or mismatched lyrics.
+    let timeline = (!app.buffering && (!style.hide_paused || playing)).then(|| timed(app, style.offset_ms)).flatten();
+    let Some(timeline) = timeline else {
+        let s = &mut app.lyric_overlay;
+        if !s.last_key.is_empty() {
+            if let Some(w) = &s.worker { w.submit(None); }
+            s.last_key.clear();
+            s.last_publish = None;
+        }
+        return;
+    };
+    let key = format!("{}|{}", timeline.key, playing);
+    let s = &app.lyric_overlay;
+    if s.last_key == key && s.last_publish.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) { return; }
+    let meta = if style.show_meta {
+        app.playing_track().map(|t| format!("{} — {}", t.title, t.artist_line())).unwrap_or_default()
+    } else { String::new() };
+    let speed = app.audio.status.speed().clamp(0.1,4.0);
+    let s = &mut app.lyric_overlay;
+    let generation = theme::fonts_generation();
+    if s.font_generation != generation {
+        s.fonts = theme::overlay_definitions().map(Arc::new);
+        s.font_generation = generation;
+    }
+    let frame = Frame { style, timeline, playing, speed, anchor: Instant::now(), meta,
+        edit_key: s.prefs.edit_key, geometry: s.prefs.geometry, geometry_revision: s.geometry_revision,
+        font_generation: s.font_generation, fonts: s.fonts.clone() };
+    if s.worker.is_none() {
+        match native::Controller::new(s.feedback.clone(), ctx.clone()) {
+            Ok(w) => s.worker = Some(w),
+            Err(e) => { s.message = e.to_string(); s.prefs.enabled = false; return; }
+        }
+    }
+    if let Some(w) = &s.worker { w.submit(Some(frame)); }
+    s.last_key = key;
+    s.last_publish = Some(Instant::now());
+}
+#[cfg(windows)]
 fn timed(app: &App, offset: i32) -> Option<LyricLine> {
     let (id, set) = app.lyrics.as_ref()?;
     if app.playing_id() != Some(id.as_str()) { return None; }
@@ -73,153 +188,148 @@ fn timed(app: &App, offset: i32) -> Option<LyricLine> {
     let timeline = LyricLine::from_profile(id, lyrics, t, offset, roman);
     (!timeline.lines.is_empty()).then_some(timeline)
 }
-#[cfg(windows)]
-fn edit_held(key: u8) -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
-    let key = match key { 1 => VK_SHIFT, 2 => VK_CONTROL, _ => VK_MENU };
-    (unsafe { GetAsyncKeyState(i32::from(key.0)) }) < 0
-}
-#[cfg(not(windows))]
-fn edit_held(_key: u8) -> bool { false }
 
-pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
-    let style = &app.lyric_overlay.prefs.desktop;
-    let playing = app.playing() && !app.buffering;
-    let valid = app.lyric_overlay.enabled() && !ctx.embed_viewports()
-        && (!style.hide_paused || playing) && !app.buffering;
-    let Some(timeline) = valid.then(|| timed(app, style.offset_ms)).flatten() else {
-        app.lyric_overlay.shown = false;
-        return;
-    };
-    let style = style.clone();
-    let key = app.lyric_overlay.prefs.edit_key;
-    let feedback = app.lyric_overlay.feedback.clone();
-    let meta = if style.show_meta {
-        app.playing_track().map(|t| format!("{} — {}", t.title, t.artist_line())).unwrap_or_default()
-    } else { String::new() };
-    let anchor = Instant::now();
-    let speed = app.audio.status.speed().clamp(0.1, 4.0);
-    let mut builder = egui::ViewportBuilder::default().with_title("ytm-rs lyrics")
-        .with_decorations(false).with_transparent(true).with_always_on_top()
-        .with_taskbar(false).with_active(false).with_mouse_passthrough(!edit_held(key))
-        .with_resizable(true).with_min_inner_size([180.0, 60.0]).with_inner_size([650.0, 180.0]);
-    if let Some([x, y, w, h]) = app.lyric_overlay.prefs.geometry {
-        builder = builder.with_position([x, y]).with_inner_size([w, h]);
-    }
-    app.lyric_overlay.shown = true;
-    ctx.show_viewport_deferred(egui::ViewportId::from_hash_of("desktop-lyrics"), builder, move |ui, class| {
-        if class == egui::ViewportClass::EmbeddedWindow { return; }
-        let ctx = ui.ctx().clone();
-        let editing = edit_held(key);
-        let id = egui::Id::unique("desktop-lyrics-editing");
-        if ctx.data(|d| d.get_temp::<bool>(id)) != Some(editing) {
-            ctx.data_mut(|d| d.insert_temp(id, editing));
-            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(!editing));
-        }
-        let elapsed = if playing { (anchor.elapsed().as_secs_f32().min(0.5) * speed * 1000.0) as i32 } else { 0 };
-        let time = timeline.clock_ms.saturating_add(elapsed);
-        let rect = ctx.content_rect();
-        paint(ui, rect, &style, &timeline, time, &meta);
-        let (outer, inner, close) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().close_requested()));
-        if let (Some(o), Some(i)) = (outer, inner) {
-            let g = [o.min.x, o.min.y, i.width(), i.height()];
-            if g.iter().all(|v| v.is_finite()) && g[2] >= 180.0 && g[3] >= 60.0 {
-                feedback.lock().unwrap_or_else(|e| e.into_inner()).geometry = Some(g);
-            }
-        }
-        if close {
-            feedback.lock().unwrap_or_else(|e| e.into_inner()).close = true;
-            ctx.request_repaint_of(egui::ViewportId::ROOT);
-        }
-        if editing {
-            let painter = ui.painter();
-            painter.rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.5, Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
-            let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), 23.0));
-            painter.rect_filled(bar, 0.0, Color32::from_rgb(34, 54, 83));
-            painter.text(bar.center(), egui::Align2::CENTER_CENTER, tr!("settings-lyric-overlay-move"), egui::FontId::proportional(12.0), Color32::WHITE);
-            let drag = ui.interact(bar, egui::Id::unique("lyrics-drag"), egui::Sense::click_and_drag());
-            if drag.hovered() && ctx.input(|i| i.pointer.primary_pressed()) { ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
-            let grip = Rect::from_min_max(rect.max - Vec2::splat(21.0), rect.max);
-            ui.painter().rect_filled(grip, 2.0, Color32::LIGHT_BLUE);
-            let resize = ui.interact(grip, egui::Id::unique("lyrics-resize"), egui::Sense::click_and_drag());
-            if resize.hovered() && ctx.input(|i| i.pointer.primary_pressed()) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(egui::viewport::ResizeDirection::SouthEast));
-            }
-            if let Some(credit) = &timeline.credit {
-                let r = Rect::from_min_size(rect.left_bottom() - egui::vec2(0.0, 20.0), egui::vec2(100.0, 20.0));
-                if ui.interact(r, egui::Id::unique("lyrics-credit"), egui::Sense::click()).clicked() {
-                    ctx.open_url(egui::OpenUrl::new_tab(credit.url.clone()));
-                }
-                if let Some((_, url)) = &credit.submitter {
-                    if ui.interact(r.translate(egui::vec2(100.0, 0.0)), egui::Id::unique("lyrics-contributor"), egui::Sense::click()).clicked() {
-                        ctx.open_url(egui::OpenUrl::new_tab(url.clone()));
-                    }
-                }
-            }
-        }
-        let delay = if playing && (style.karaoke || style.animation != 0) { 1000 / u64::from(style.fps) } else { 66 };
-        ctx.request_repaint_after(Duration::from_millis(delay));
-    });
-}
 fn rgb(c: [u8;3]) -> Color32 { Color32::from_rgb(c[0], c[1], c[2]) }
 fn rgba(c: [u8;3], a: u8) -> Color32 { Color32::from_rgba_unmultiplied(c[0], c[1], c[2], a) }
-fn draw_line(ui: &Ui, rect: Rect, style: &Style, cue: &LyricCue, current: bool, time: i32) {
-    let base = if current { rgb(style.active) } else { rgb(style.inactive) };
-    let phase = if current && style.animation != 0 { (time.saturating_sub(cue.start_ms) as f32 / 250.0).clamp(0.0, 1.0) } else { 1.0 };
-    let scale = if current { if style.animation == 3 { 0.88 + 0.12 * phase } else { 1.0 } } else { 0.73 };
-    let size = (style.size * scale).min(rect.height() * if style.show_roman && cue.roman.is_some() { 0.58 } else { 0.88 }).max(8.0);
-    let font = crate::theme::overlay_font_for(&style.font, style.bold, size, &cue.text);
+fn font(ui: &Ui, style: &Style, bold: bool, size: f32, text: &str) -> egui::FontId {
+    let selected = theme::overlay_font_for(&style.font, bold, size, text);
+    if ui.ctx().fonts(|f| f.definitions().families.contains_key(&selected.family)) { selected }
+    else { egui::FontId::proportional(size) }
+}
+struct Fitted {
+    main: Arc<egui::Galley>,
+    roman: Option<Arc<egui::Galley>>,
+    height: f32,
+}
+fn layout_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32, width: f32, size: f32, opacity: f32) -> Fitted {
+    let color = if current { rgb(style.active) } else { rgb(style.inactive) }.gamma_multiply(opacity);
     let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = rect.width().max(1.0);
-    job.wrap.max_rows = 2;
-    let fmt = |color| egui::TextFormat { font_id: font.clone(), color, italics: style.italic, ..Default::default() };
-    if current && style.karaoke && !cue.parts.is_empty() {
-        for part in &cue.parts { job.append(&part.text, 0.0, fmt(if time >= part.start_ms { rgb(style.highlight) } else { base })); }
-    } else { job.append(&cue.text, 0.0, fmt(base)); }
-    let painter = ui.painter().with_clip_rect(rect);
-    let galley = painter.layout_job(job);
-    let roman = cue.roman.as_ref().filter(|_| style.show_roman).map(|r| painter.layout(r.text.clone(), crate::theme::overlay_font_for(&style.font, false, size*0.5, &r.text), base, rect.width().max(1.0)));
-    let height = galley.size().y + roman.as_ref().map_or(0.0, |r| r.size().y);
-    let left = |w: f32| match style.align { 0 => rect.left(), 2 => rect.right()-w, _ => rect.center().x-w/2.0 };
-    let mut at = egui::pos2(left(galley.size().x), rect.center().y-height/2.0);
-    if current && style.animation == 2 { at.y += (1.0-phase)*10.0; }
-    let opacity = if current && style.animation == 1 { phase } else { 1.0 };
-    if style.shadow {
-        painter.galley_with_override_text_color(at+egui::vec2(1.5,2.5), galley.clone(), rgba(style.shadow_color,(opacity*190.0) as u8));
-    }
-    if style.outline > 0.0 {
-        for (x,y) in [(-1.0,0.0),(1.0,0.0),(0.0,-1.0),(0.0,1.0)] {
-            painter.galley_with_override_text_color(at+egui::vec2(x,y)*style.outline, galley.clone(), rgba(style.outline_color,(opacity*255.0) as u8));
+    job.wrap.max_width = width.max(1.0);
+    // No arbitrary max_rows: measure all wrapped glyphs, including long words.
+    let face = font(ui, style, current && style.bold, size, &cue.text);
+    let fmt = |color| egui::TextFormat { font_id: face.clone(), color, italics: style.italic, ..Default::default() };
+    let timed = current && style.karaoke && !cue.parts.is_empty();
+    if timed {
+        for part in &cue.parts {
+            let color = if time >= part.start_ms { rgb(style.highlight).gamma_multiply(opacity) } else { color };
+            job.append(&part.text, 0.0, fmt(color));
         }
+    } else {
+        job.append(&cue.text, 0.0, fmt(if current && style.karaoke { rgb(style.highlight).gamma_multiply(opacity) } else { color }));
     }
-    if opacity < 1.0 && !style.karaoke { painter.galley_with_override_text_color(at,galley.clone(),base.gamma_multiply(opacity)); }
-    else { painter.galley(at,galley.clone(),base); }
-    if let Some(roman) = roman { painter.galley(egui::pos2(left(roman.size().x),at.y+galley.size().y),roman,base); }
+    job.wrap.break_anywhere = false;
+    let painter = ui.painter();
+    let mut main = painter.layout_job(job.clone());
+    if main.size().x > width + 0.1 {
+        job.wrap.break_anywhere = true;
+        main = painter.layout_job(job);
+    }
+    let roman = cue.roman.as_ref().filter(|_| style.show_roman).map(|r| {
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width.max(1.0);
+        job.wrap.break_anywhere = true;
+        job.append(&r.text, 0.0, egui::TextFormat {
+            font_id: font(ui, style, false, size * 0.55, &r.text),
+            color: rgb(style.inactive).gamma_multiply(opacity), ..Default::default()
+        });
+        painter.layout_job(job)
+    });
+    let height = main.size().y + roman.as_ref().map_or(0.0, |r| r.size().y + 2.0);
+    Fitted { main, roman, height }
+}
+fn fit_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32, area: Vec2, target: f32, opacity: f32) -> Fitted {
+    let mut size = target.min(area.y * 0.94).max(2.0);
+    let fits = |f: &Fitted| f.height <= area.y + 0.1 && f.main.size().x <= area.x + 0.1
+        && f.roman.as_ref().is_none_or(|r| r.size().x <= area.x + 0.1);
+    let mut f = layout_line(ui, style, cue, current, time, area.x, size, opacity);
+    // Limit work and round to half a point so glyphs can be cached between frames.
+    for _ in 0..10 {
+        if fits(&f) || size <= 2.0 { break; }
+        let ratio = (area.y / f.height.max(1.0)).min(area.x / f.main.size().x.max(1.0)).min(0.92);
+        size = ((size * ratio * 0.96 * 2.0).floor() / 2.0).max(2.0);
+        f = layout_line(ui, style, cue, current, time, area.x, size, opacity);
+    }
+    f
+}
+fn draw_line(ui: &Ui, rect: Rect, style: &Style, cue: &LyricCue, current: bool, time: i32) {
+    if rect.height() <= 4.0 || rect.width() <= 4.0 { return; }
+    let age = (time.saturating_sub(cue.start_ms) as f32 / 260.0).clamp(0.0, 1.0);
+    let phase = 1.0 - (1.0 - age).powi(3);
+    let scale = if current { if style.animation == 3 { 0.94 + 0.06*phase } else { 1.0 } } else { 0.64 };
+    let opacity = if current { if style.animation == 1 { 0.45 + 0.55*phase } else { 1.0 } } else { 0.78 };
+    // Reserve room for outline, shadow and slide BEFORE measuring the full text.
+    let inset = style.outline + if style.shadow { 3.5 } else { 1.5 };
+    let inner = rect.shrink(inset.min(rect.height()*0.12));
+    let slide = if current && style.animation == 2 { (1.0-phase)*5.0 } else { 0.0 };
+    let f = fit_line(ui, style, cue, current, time, egui::vec2(inner.width(), (inner.height()-2.0*slide).max(2.0)), style.size*scale, opacity);
+    let left = |w: f32| match style.align { 0 => inner.left(), 2 => inner.right()-w, _ => inner.center().x-w/2.0 };
+    let y = (inner.center().y - f.height/2.0 + slide).clamp(inner.top(), (inner.bottom()-f.height).max(inner.top()));
+    let at = egui::pos2(left(f.main.size().x),y);
+    let painter = ui.painter().with_clip_rect(rect);
+    let draw = |g: &Arc<egui::Galley>, at: egui::Pos2| {
+        if style.shadow {
+            painter.galley_with_override_text_color(at+egui::vec2(1.0,2.0),g.clone(),rgba(style.shadow_color,(opacity*175.0) as u8));
+        }
+        if style.outline > 0.0 {
+            for (x,y) in [(-1.0,0.0),(1.0,0.0),(0.0,-1.0),(0.0,1.0)] {
+                painter.galley_with_override_text_color(at+egui::vec2(x,y)*style.outline,g.clone(),rgba(style.outline_color,(opacity*230.0) as u8));
+            }
+        }
+        painter.galley(at,g.clone(),Color32::WHITE);
+    };
+    draw(&f.main,at);
+    if let Some(roman) = f.roman {
+        draw(&roman,egui::pos2(left(roman.size().x),at.y+f.main.size().y+2.0));
+    }
+}
+fn slots(area: Rect, indices: &[usize], active: Option<usize>, spacing: f32) -> Vec<Rect> {
+    if indices.is_empty() { return Vec::new(); }
+    let count=indices.len() as f32;
+    let spacing=spacing.min(area.height().max(1.0)/(count*5.0));
+    // The active line gets substantially more room than context lines, rather
+    // than three identical strips (the original clipping bug).
+    let weight = |i: usize| if Some(i)==active { 2.6 } else { 1.0 };
+    let total: f32 = indices.iter().map(|&i|weight(i)).sum();
+    let height=(area.height()-spacing*(count-1.0)).max(1.0);
+    let mut y=area.top();
+    indices.iter().map(|&i| {
+        let h=height*weight(i)/total;
+        let r=Rect::from_min_size(egui::pos2(area.left(),y),egui::vec2(area.width(),h));
+        y+=h+spacing;
+        r
+    }).collect()
 }
 fn paint(ui: &Ui, rect: Rect, style: &Style, timeline: &LyricLine, time: i32, meta: &str) {
     let starts: Vec<_> = timeline.lines.iter().map(|l| (l.start_ms,l.end_ms)).collect();
-    let (indices, active) = model::visible_indices(&starts,time,style.lines);
+    let (mut indices, active) = model::visible_indices(&starts,time,style.lines);
     if indices.is_empty() { return; }
     let painter = ui.painter();
-    if style.background_opacity != 0 { painter.rect_filled(rect,8.0,rgba(style.background,(u16::from(style.background_opacity)*255/100) as u8)); }
-    let mut area = rect.shrink(style.padding.min(rect.width().min(rect.height())*0.2));
-    if !meta.is_empty() {
-        painter.text(egui::pos2(area.center().x,area.top()),egui::Align2::CENTER_TOP,meta,egui::FontId::proportional(13.0),rgb(style.inactive));
-        area.min.y += 18.0;
+    if style.background_opacity != 0 {
+        painter.rect_filled(rect.shrink(1.0),12.0,rgba(style.background,(u16::from(style.background_opacity)*255/100) as u8));
+    }
+    let mut area = rect.shrink(style.padding.min(rect.width().min(rect.height())*0.12));
+    if !meta.is_empty() && area.height()>70.0 {
+        let g=painter.layout(meta.to_owned(),egui::FontId::proportional(12.0),rgb(style.inactive),area.width());
+        let p=egui::pos2(area.center().x-g.size().x/2.0,area.top());
+        painter.galley(p,g.clone(),Color32::WHITE);
+        area.min.y += g.size().y+5.0;
     }
     if let Some(c) = &timeline.credit {
         let text = c.submitter.as_ref().map_or_else(|| c.label.to_owned(),|(name,_)|format!("{} · {}",c.label,name));
-        painter.text(egui::pos2(area.left(),area.bottom()),egui::Align2::LEFT_BOTTOM,text,egui::FontId::proportional(11.0),rgb(style.inactive));
-        area.max.y -= 15.0;
+        painter.text(egui::pos2(area.left(),area.bottom()),egui::Align2::LEFT_BOTTOM,text,egui::FontId::proportional(10.0),rgb(style.inactive));
+        area.max.y -= 13.0;
     }
-    let count=indices.len() as f32;
-    let spacing=style.spacing.min(area.height().max(1.0)/(count*3.0));
-    let height=((area.height()-spacing*(count-1.0))/count).max(1.0);
-    for (slot,i) in indices.into_iter().enumerate() {
-        let top=area.top()+slot as f32*(height+spacing);
-        draw_line(ui,Rect::from_min_size(egui::pos2(area.left(),top),egui::vec2(area.width(),height)),style,&timeline.lines[i],Some(i)==active,time);
+    // Context is optional when the window is tiny; the current line is not.
+    let max_lines = ((area.height()/27.0).floor() as usize).clamp(1,5);
+    while indices.len() > max_lines {
+        if indices.first().copied() != active { indices.remove(0); }
+        else { indices.pop(); }
+    }
+    for (i,row) in indices.iter().zip(slots(area,&indices,active,style.spacing)) {
+        draw_line(ui,row,style,&timeline.lines[*i],Some(*i)==active,time);
     }
 }
+
 fn preset_name(n: u8) -> &'static str {
     match n {
         0 => tr!("settings-lyric-overlay-minimal"), 2 => "Karaoke",
@@ -228,105 +338,220 @@ fn preset_name(n: u8) -> &'static str {
         _ => tr!("settings-lyric-overlay-dynamic"),
     }
 }
-fn edit_style(ui: &mut Ui, style: &mut Style, obs: bool, message: &mut String) {
-    let mut preset=style.preset;
-    egui::ComboBox::from_id_salt("lyrics-preset").selected_text(preset_name(preset)).show_ui(ui,|ui|{
-        for id in 0..model::PRESETS { ui.selectable_value(&mut preset,id,preset_name(id)); }
-    });
-    if preset!=style.preset || ui.button(tr!("settings-lyric-overlay-reset")).clicked() { style.select_preset(preset); }
-    egui::ComboBox::from_id_salt("lyrics-font").selected_text(&style.font).show_ui(ui,|ui|{
-        for font in ["Inter","DM Sans","Google Sans","Figtree","Instrument Sans","Arial","Georgia","Courier New","Segoe UI"] {
-            ui.selectable_value(&mut style.font,font.to_owned(),font);
-        }
-        let ctx=ui.ctx().clone();
-        if let Some(fonts)=crate::theme::installed_fonts(move||ctx.request_repaint()){
-            egui::ScrollArea::vertical().max_height(220.0).show(ui,|ui|{
-                for font in fonts { ui.selectable_value(&mut style.font,font.name.clone(),&font.name); }
-            });
+fn choose(ui: &mut Ui, name: &str, selected: usize, labels: &[&str]) -> Option<usize> {
+    let btn=pages::dropdown_button(ui,labels.get(selected).copied().unwrap_or(labels[0]),200.0,name);
+    let mut choice=None;
+    widgets::menu_popup(&btn).show(|ui|{
+        widgets::menu_body(ui,200.0);
+        for (i,label) in labels.iter().enumerate(){
+            if pages::option_row(ui,label,selected==i).clicked(){choice=Some(i);ui.close();}
         }
     });
-    ui.add(egui::Slider::new(&mut style.size,12.0..=96.0).text(tr!("settings-lyric-overlay-size")));
-    ui.horizontal(|ui|{ui.checkbox(&mut style.bold,tr!("settings-lyric-overlay-bold"));ui.checkbox(&mut style.italic,tr!("settings-lyric-overlay-italic"));});
-    for (color,label) in [
-        (&mut style.active,tr!("settings-lyric-overlay-active")),(&mut style.inactive,tr!("settings-lyric-overlay-inactive")),
-        (&mut style.highlight,tr!("settings-lyric-overlay-highlight")),(&mut style.background,tr!("settings-lyric-overlay-background")),
-        (&mut style.outline_color,tr!("settings-lyric-overlay-outline")),(&mut style.shadow_color,tr!("settings-lyric-overlay-shadow")),
-    ] { ui.horizontal(|ui| { ui.color_edit_button_srgb(color);ui.label(label); }); }
-    ui.add(egui::Slider::new(&mut style.background_opacity,0..=100).suffix("%").text(tr!("settings-lyric-overlay-opacity")));
-    ui.add(egui::Slider::new(&mut style.outline,0.0..=4.0).text(tr!("settings-lyric-overlay-outline")));
-    ui.checkbox(&mut style.shadow,tr!("settings-lyric-overlay-shadow"));
-    ui.add(egui::Slider::new(&mut style.lines,1..=5).text(tr!("settings-lyric-overlay-lines")));
-    ui.add(egui::Slider::new(&mut style.spacing,0.0..=24.0).text(tr!("settings-lyric-overlay-spacing")));
-    ui.add(egui::Slider::new(&mut style.padding,0.0..=48.0).text(tr!("settings-lyric-overlay-padding")));
-    ui.horizontal(|ui|{ ui.label(tr!("settings-lyric-overlay-align"));for (id,text) in [(0,"←"),(1,"↔"),(2,"→")]{ui.selectable_value(&mut style.align,id,text);} });
-    ui.horizontal_wrapped(|ui|{
-        ui.label(tr!("settings-lyric-overlay-animation"));
-        for (id,text) in [(0,tr!("settings-lyric-overlay-none")),(1,tr!("settings-lyric-overlay-fade")),(2,tr!("settings-lyric-overlay-slide")),(3,"Zoom")] {ui.selectable_value(&mut style.animation,id,text);}
+    choice
+}
+fn switch_row(ui: &mut Ui, name: &str, value: &mut bool) {
+    pages::setting_row(ui,name,None,|ui|{pages::toggle(ui,value,name);});
+    pages::divider(ui);
+}
+fn number_row(ui: &mut Ui,name: &str,value: &mut f32,range:(f32,f32,f32),suffix:&str) {
+    pages::setting_row_wide(ui,name,None,pages::SLIDER_W,|ui|{
+        pages::step_slider_home(ui,value,range,None,None,|v|format!("{v:.0}{suffix}"),name);
     });
-    ui.add(egui::Slider::new(&mut style.offset_ms,-2000..=2000).step_by(50.0).suffix(" ms").text(tr!("settings-lyric-overlay-offset")));
-    ui.horizontal(|ui|{ui.label("FPS");for fps in [15,30,60]{ui.selectable_value(&mut style.fps,fps,fps.to_string());}});
-    ui.checkbox(&mut style.karaoke,tr!("settings-lyric-overlay-karaoke"));
-    ui.checkbox(&mut style.hide_paused,tr!("settings-lyric-overlay-hide-paused"));
-    ui.checkbox(&mut style.show_roman,tr!("settings-romanization"));
-    ui.checkbox(&mut style.show_meta,tr!("settings-lyric-overlay-meta"));
-    if obs { ui.checkbox(&mut style.show_cover,tr!("settings-lyric-overlay-cover")); }
-    style.normalize();
-    let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width().min(560.0),150.0),egui::Sense::hover());
-    ui.painter().rect_filled(rect,6.0,Color32::from_rgb(49,58,74));
+    pages::divider(ui);
+}
+fn color_row(ui: &mut Ui,name: &str,value: &mut [u8;3]) {
+    pages::setting_row(ui,name,None,|ui|{
+        let mut c=rgb(*value);
+        super::colorpick::button(ui,&mut c,name);
+        *value=[c.r(),c.g(),c.b()];
+    });
+    pages::divider(ui);
+}
+fn preview(ui: &mut Ui, style: &Style) {
+    // Same measured layout as the actual native overlay. A representative,
+    // intentionally long wrapped lyric is included to expose bad sizing.
+    ui.add_space(8.0);
+    let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),210.0),egui::Sense::hover());
+    let p=ui.painter();
+    p.rect_filled(rect,12.0,Color32::from_rgb(31,39,54));
+    let cell=16.0;
+    for y in 0..(rect.height()/cell).ceil() as usize {
+        for x in 0..(rect.width()/cell).ceil() as usize {
+            if (x+y)%2==0 {
+                p.with_clip_rect(rect.shrink(2.0)).rect_filled(Rect::from_min_size(rect.min+egui::vec2(x as f32*cell,y as f32*cell),Vec2::splat(cell)),0.0,Color32::from_rgb(38,47,64));
+            }
+        }
+    }
     let lines=[(0,tr!("settings-lyric-overlay-preview-a")),(2000,tr!("settings-lyric-overlay-preview-b")),(4000,tr!("settings-lyric-overlay-preview-c"))]
         .into_iter().enumerate().map(|(index,(start_ms,text))|LyricCue{index,start_ms,end_ms:start_ms+2000,text:text.to_owned(),parts:Vec::new(),roman:None}).collect();
-    let preview=LyricLine{key:"preview".into(),clock_ms:2500,advance_ms:0,lines,credit:None};
-    paint(ui,rect,style,&preview,2500,if style.show_meta{"ytm-rs"}else{""});
-    ui.horizontal(|ui|{
-        if ui.button(tr!("settings-lyric-overlay-export")).clicked()
-            && let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("lyrics-theme.json").save_file() {
-            let res=model::export(style).and_then(|text|Ok(std::fs::write(path,text)?));
-            *message=res.map_or_else(|e|e.to_string(),|_|tr!("settings-lyric-overlay-saved").to_owned());
-        }
-        if ui.button(tr!("settings-lyric-overlay-import")).clicked()
-            && let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file() {
-            let res=(||->anyhow::Result<Style>{use std::io::Read;let mut bytes=Vec::new();std::fs::File::open(path)?.take(16385).read_to_end(&mut bytes)?;model::import(&bytes)})();
-            match res{Ok(s)=>{*style=s;*message=tr!("settings-lyric-overlay-loaded").to_owned();},Err(e)=>*message=e.to_string()}
-        }
+    let sample=LyricLine{key:"preview".into(),clock_ms:2500,advance_ms:0,lines,credit:None};
+    paint(ui,rect.shrink(5.0),style,&sample,2500,if style.show_meta{"ytm-rs"}else{""});
+    ui.add_space(12.0);
+}
+fn edit_style(ui: &mut Ui, style: &mut Style, obs: bool, message: &mut String) {
+    pages::settings_section(ui,tr!("settings-lyric-overlay-preset"),None,None,|ui|{
+        pages::setting_row(ui,tr!("settings-lyric-overlay-preset"),None,|ui|{
+            let names:Vec<_>=(0..model::PRESETS).map(preset_name).collect();
+            if let Some(id)=choose(ui,tr!("settings-lyric-overlay-preset"),style.preset as usize,&names) { style.select_preset(id as u8); }
+        });
+        pages::divider(ui);
+        pages::setting_row(ui,tr!("settings-lyric-overlay-reset"),None,|ui|{
+            if widgets::pill(ui,tr!("settings-lyric-overlay-reset"),None,false).clicked(){style.select_preset(style.preset);}
+        });
+        if !pages::filtering(){preview(ui,style);}
+    });
+    pages::settings_section(ui,tr!("settings-lyric-overlay-appearance"),None,None,|ui|{
+        let name=tr!("settings-lyric-overlay-choose-font");
+        pages::setting_row(ui,name,None,|ui|{
+            let btn=pages::dropdown_button(ui,&style.font,200.0,name);
+            widgets::menu_popup(&btn).show(|ui|{
+                widgets::menu_body(ui,240.0);
+                egui::ScrollArea::vertical().max_height(300.0).show(ui,|ui|{
+                    for font in ["Inter","DM Sans","Google Sans","Figtree","Instrument Sans","Segoe UI","Georgia","Consolas"] {
+                        if pages::option_row(ui,font,style.font==font).clicked(){style.font=font.into();ui.close();}
+                    }
+                    let ctx=ui.ctx().clone();
+                    if let Some(fonts)=theme::installed_fonts(move||ctx.request_repaint()){
+                        for font in fonts {
+                            if pages::option_row(ui,&font.name,style.font==font.name).clicked(){style.font=font.name.clone();ui.close();}
+                        }
+                    }
+                });
+            });
+        });
+        pages::divider(ui);
+        number_row(ui,tr!("settings-lyric-overlay-size"),&mut style.size,(12.0,96.0,1.0),"");
+        switch_row(ui,tr!("settings-lyric-overlay-bold"),&mut style.bold);
+        switch_row(ui,tr!("settings-lyric-overlay-italic"),&mut style.italic);
+        color_row(ui,tr!("settings-lyric-overlay-active"),&mut style.active);
+        color_row(ui,tr!("settings-lyric-overlay-inactive"),&mut style.inactive);
+        color_row(ui,tr!("settings-lyric-overlay-highlight"),&mut style.highlight);
+        color_row(ui,tr!("settings-lyric-overlay-background"),&mut style.background);
+        let mut opacity=style.background_opacity as f32;
+        number_row(ui,tr!("settings-lyric-overlay-opacity"),&mut opacity,(0.0,100.0,1.0),"%");
+        style.background_opacity=opacity.round() as u8;
+        color_row(ui,tr!("settings-lyric-overlay-outline"),&mut style.outline_color);
+        pages::setting_row_wide(ui,tr!("settings-lyric-overlay-outline"),None,pages::SLIDER_W,|ui|{
+            pages::step_slider_home(ui,&mut style.outline,(0.0,4.0,0.25),None,None,|v|format!("{v:.2}"),tr!("settings-lyric-overlay-outline"));
+        });
+        pages::divider(ui);
+        switch_row(ui,tr!("settings-lyric-overlay-shadow"),&mut style.shadow);
+        color_row(ui,tr!("settings-lyric-overlay-shadow"),&mut style.shadow_color);
+    });
+    pages::settings_section(ui,tr!("settings-lyric-overlay-layout"),None,None,|ui|{
+        let mut lines=style.lines as f32;
+        number_row(ui,tr!("settings-lyric-overlay-lines"),&mut lines,(1.0,5.0,1.0),"");
+        style.lines=lines.round() as u8;
+        number_row(ui,tr!("settings-lyric-overlay-spacing"),&mut style.spacing,(0.0,24.0,1.0),"");
+        number_row(ui,tr!("settings-lyric-overlay-padding"),&mut style.padding,(0.0,48.0,1.0),"");
+        pages::setting_row(ui,tr!("settings-lyric-overlay-align"),None,|ui|{
+            if let Some(n)=choose(ui,tr!("settings-lyric-overlay-align"),style.align as usize,&["←","↔","→"]){style.align=n as u8;}
+        });
+        pages::divider(ui);
+        pages::setting_row(ui,tr!("settings-lyric-overlay-animation"),None,|ui|{
+            if let Some(n)=choose(ui,tr!("settings-lyric-overlay-animation"),style.animation as usize,&[tr!("settings-lyric-overlay-none"),tr!("settings-lyric-overlay-fade"),tr!("settings-lyric-overlay-slide"),"Zoom"]){style.animation=n as u8;}
+        });
+        pages::divider(ui);
+        let mut offset=style.offset_ms as f32;
+        number_row(ui,tr!("settings-lyric-overlay-offset"),&mut offset,(-2000.0,2000.0,50.0)," ms");
+        style.offset_ms=offset.round() as i32;
+        pages::setting_row(ui,"FPS",None,|ui|{
+            if let Some(i)=choose(ui,"FPS",match style.fps{15=>0,60=>2,_=>1},&["15","30","60"]){style.fps=[15,30,60][i];}
+        });
+        pages::divider(ui);
+        switch_row(ui,tr!("settings-lyric-overlay-karaoke"),&mut style.karaoke);
+        switch_row(ui,tr!("settings-lyric-overlay-hide-paused"),&mut style.hide_paused);
+        switch_row(ui,tr!("settings-romanization"),&mut style.show_roman);
+        switch_row(ui,tr!("settings-lyric-overlay-meta"),&mut style.show_meta);
+        if obs {switch_row(ui,tr!("settings-lyric-overlay-cover"),&mut style.show_cover);}
+    });
+    style.normalize();
+    pages::settings_section(ui,tr!("settings-lyric-overlay-actions"),None,None,|ui|{
+        pages::setting_row(ui,tr!("settings-lyric-overlay-export"),None,|ui|{
+            if widgets::pill(ui,tr!("settings-lyric-overlay-export"),None,false).clicked()
+                && let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("lyrics-theme.json").save_file() {
+                let res=model::export(style).and_then(|text|Ok(std::fs::write(path,text)?));
+                *message=res.map_or_else(|e|e.to_string(),|_|tr!("settings-lyric-overlay-saved").to_owned());
+            }
+        });
+        pages::divider(ui);
+        pages::setting_row(ui,tr!("settings-lyric-overlay-import"),None,|ui|{
+            if widgets::pill(ui,tr!("settings-lyric-overlay-import"),None,false).clicked()
+                && let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file() {
+                let res=(||->anyhow::Result<Style>{use std::io::Read;let mut bytes=Vec::new();std::fs::File::open(path)?.take(16385).read_to_end(&mut bytes)?;model::import(&bytes)})();
+                match res{Ok(s)=>{*style=s;*message=tr!("settings-lyric-overlay-loaded").to_owned();},Err(e)=>*message=e.to_string()}
+            }
+        });
     });
 }
-pub(super) fn settings(app: &mut App, ui: &mut Ui) {
-    ui.collapsing(tr!("settings-lyric-overlay-title"),|ui|{
-        let state=&mut app.lyric_overlay;
-        ui.horizontal_wrapped(|ui|{
-            ui.selectable_value(&mut state.selected,0,tr!("settings-lyric-overlay-desktop"));
-            ui.selectable_value(&mut state.selected,1,"OBS · Default");
-            for n in 1..model::PROFILES {ui.selectable_value(&mut state.selected,n+1,format!("OBS · {n}"));}
+pub(super) fn desktop_settings(app: &mut App, ui: &mut Ui) {
+    let state=&mut app.lyric_overlay;
+    pages::settings_section(ui,tr!("settings-lyric-overlay-title"),None,Some(tr!("settings-lyric-overlay-timed-only")),|ui|{
+        pages::setting_row(ui,tr!("settings-lyric-overlay-enable"),Some(tr!("settings-lyric-overlay-enable-plugin")),|ui|{
+            ui.add_enabled_ui(state.running && cfg!(windows),|ui|{
+                pages::toggle(ui,&mut state.prefs.enabled,tr!("settings-lyric-overlay-enable"));
+            });
         });
-        let selected=state.selected;
-        ui.push_id(("lyrics-profile",selected),|ui|{
-            if selected==0 {
-                ui.add_enabled_ui(cfg!(windows),|ui|{
-                    ui.checkbox(&mut state.prefs.enabled,tr!("settings-lyric-overlay-enable"));
-                    ui.horizontal(|ui|{ui.label(tr!("settings-lyric-overlay-edit-key"));for (i,k) in ["Alt","Shift","Ctrl"].into_iter().enumerate(){ui.selectable_value(&mut state.prefs.edit_key,i as u8,k);}});
-                    if ui.button(tr!("settings-lyric-overlay-reset-position")).clicked(){
-                        state.prefs.geometry=Some([80.0,80.0,650.0,180.0]);
-                        state.feedback.lock().unwrap_or_else(|e|e.into_inner()).geometry=None;
-                        let id=egui::ViewportId::from_hash_of("desktop-lyrics");
-                        ui.ctx().send_viewport_cmd_to(id,egui::ViewportCommand::OuterPosition(egui::pos2(80.0,80.0)));
-                        ui.ctx().send_viewport_cmd_to(id,egui::ViewportCommand::InnerSize(egui::vec2(650.0,180.0)));
-                    }
-                    ui.label(tr!("settings-lyric-overlay-desktop-note"));
-                    edit_style(ui,&mut state.prefs.desktop,false,&mut state.message);
-                });
-            } else {
-                let n=selected-1;
-                let style=&mut state.prefs.obs[n];
-                let mut custom=style.is_some();
-                if ui.checkbox(&mut custom,tr!("settings-lyric-overlay-custom")).changed(){*style=custom.then(Style::default);}
-                if let Some(style)=style {edit_style(ui,style,true,&mut state.message);}
-                if n==0 && !custom {ui.label(tr!("settings-lyric-overlay-legacy"));}
-                if let Some(url)=app.plugins.lyrics_url(n){
-                    if ui.button(tr!("settings-lyric-overlay-copy-url")).clicked(){ui.ctx().copy_text(url);}
-                }else{ui.label(tr!("settings-lyric-overlay-start-obs"));}
-            }
-            if !state.message.is_empty(){ui.label(&state.message);}
-            ui.label(tr!("settings-lyric-overlay-timed-only"));
+        pages::divider(ui);
+        pages::setting_row(ui,tr!("settings-lyric-overlay-edit-key"),Some(tr!("settings-lyric-overlay-desktop-note")),|ui|{
+            if let Some(n)=choose(ui,tr!("settings-lyric-overlay-edit-key"),state.prefs.edit_key as usize,&["Alt","Shift","Ctrl"]){state.prefs.edit_key=n as u8;}
+        });
+        pages::divider(ui);
+        pages::setting_row(ui,tr!("settings-lyric-overlay-reset-position"),None,|ui|{
+            if widgets::pill(ui,tr!("settings-lyric-overlay-reset"),None,false).clicked(){state.reset_position();}
         });
     });
+    edit_style(ui,&mut state.prefs.desktop,false,&mut state.message);
+    if !state.message.is_empty() && !pages::filtering(){widgets::note(ui,&state.message,theme::regular(13.0),theme::text_dim());}
+}
+pub(super) fn obs_settings(app: &mut App, ui: &mut Ui, plugin_id: &str, legacy_offset: i32) {
+    let state=&mut app.lyric_overlay;
+    pages::settings_section(ui,tr!("settings-lyric-overlay-title"),None,Some(tr!("settings-lyric-overlay-timed-only")),|ui|{
+        pages::setting_row(ui,tr!("settings-lyric-overlay-profile"),None,|ui|{
+            if let Some(n)=choose(ui,tr!("settings-lyric-overlay-profile"),state.selected,&["Default","OBS 1","OBS 2","OBS 3"]){state.selected=n;}
+        });
+        pages::divider(ui);
+        let style=&mut state.prefs.obs[state.selected];
+        pages::setting_row(ui,tr!("settings-lyric-overlay-custom"),(state.selected==0).then(||tr!("settings-lyric-overlay-legacy")),|ui|{
+            let mut custom=style.is_some();
+            if pages::toggle(ui,&mut custom,tr!("settings-lyric-overlay-custom")).changed(){
+                *style=custom.then(||Style{offset_ms:legacy_offset,..Style::default()});
+            }
+        });
+        pages::divider(ui);
+        let url=app.plugins.lyrics_url(plugin_id,state.selected);
+        pages::setting_row(ui,tr!("settings-lyric-overlay-copy-url"),if url.is_none(){Some(tr!("settings-lyric-overlay-start-obs"))}else{None},|ui|{
+            ui.add_enabled_ui(url.is_some(),|ui|{
+                if widgets::pill(ui,tr!("settings-lua-copy"),None,false).clicked() && let Some(url)=url {ui.ctx().copy_text(url);}
+            });
+        });
+    });
+    if let Some(style)=&mut state.prefs.obs[state.selected]{
+        ui.push_id(state.selected,|ui|edit_style(ui,style,true,&mut state.message));
+    }
+    if !state.message.is_empty() && !pages::filtering(){widgets::note(ui,&state.message,theme::regular(13.0),theme::text_dim());}
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn long_current_lyric_fits_default_small_window() {
+        let ctx=egui::Context::default();
+        let _=ctx.run_ui(egui::RawInput::default(),|ui|{
+            let cue=LyricCue{index:0,start_ms:0,end_ms:3000,text:"A very long line with several more words than will fit on one line at the default font size, including an unbrokenwordunbrokenwordunbrokenword.".into(),parts:vec![],roman:None};
+            let style=Style::default();
+            let area=egui::vec2(610.0,78.0);
+            let fit=fit_line(ui,&style,&cue,true,1000,area,style.size,1.0);
+            assert!(!fit.main.elided);
+            assert!(fit.height<=area.y+0.1,"{} exceeds {}",fit.height,area.y);
+            assert!(fit.main.size().x<=area.x+0.1);
+        });
+    }
+    #[test]
+    fn active_slot_gets_the_largest_share() {
+        let r=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(650.0,180.0));
+        let rows=slots(r,&[1,2,3],Some(2),5.0);
+        assert!(rows[1].height()>2.0*rows[0].height());
+        assert!(rows.last().unwrap().bottom()<=r.bottom()+0.01);
+    }
 }
