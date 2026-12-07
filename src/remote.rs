@@ -434,7 +434,9 @@ mod tests {
         assert_eq!(parse_cmd(r#"{"cmd":"toggle"}"#), Some(Cmd::Toggle));
         assert_eq!(parse_cmd(r#"{"cmd":"lyrics_show"}"#), Some(Cmd::Lyrics(crate::lyric_overlay::Command::Show)));
         assert_eq!(parse_cmd(r#"{"cmd":"lyrics_theme","value":7}"#), Some(Cmd::Lyrics(crate::lyric_overlay::Command::Theme(7))));
-        assert!(parse_cmd(r#"{"cmd":"lyrics_theme","value":8}"#).is_none());
+        assert_eq!(parse_cmd(r#"{"cmd":"lyrics_theme","value":8}"#), Some(Cmd::Lyrics(crate::lyric_overlay::Command::Theme(8))));
+        assert_eq!(parse_cmd(r#"{"cmd":"lyrics_theme","value":9}"#), Some(Cmd::Lyrics(crate::lyric_overlay::Command::Theme(9))));
+        assert!(parse_cmd(r#"{"cmd":"lyrics_theme","value":10}"#).is_none());
         assert!(parse_cmd(r#"{"cmd":"lyrics_profile","value":"1"}"#).is_none());
         assert_eq!(parse_cmd(r#"{"cmd":"next"}"#), Some(Cmd::Next));
         assert_eq!(parse_cmd(r#"{"cmd":"prev"}"#), Some(Cmd::Prev));

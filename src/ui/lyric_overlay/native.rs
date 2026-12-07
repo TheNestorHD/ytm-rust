@@ -305,7 +305,22 @@ fn stamp(f:&Frame,time:i32)->u64{
         c.index.hash(&mut h);c.text.hash(&mut h);
         if let Some(r)=&c.roman{r.text.hash(&mut h);}
         if Some(i)==active {
-            if f.style.karaoke{for p in &c.parts{(time>=p.start_ms).hash(&mut h);p.text.hash(&mut h);}}
+            if f.style.karaoke {
+                // Fraction, not merely the word's start bit. This invalidates the
+                // cached DIB through the sweep but not once its pixels stop changing.
+                let hash_parts=|parts:&[crate::plugins::overlay::LyricPart],h:&mut DefaultHasher|{
+                    if parts.is_empty() {
+                        model::sweep_step(time,c.start_ms,c.end_ms.saturating_sub(c.start_ms)).hash(h);
+                    } else {
+                        for p in parts {
+                            p.start_ms.hash(h);p.duration_ms.hash(h);p.text.hash(h);
+                            model::sweep_step(time,p.start_ms,p.duration_ms).hash(h);
+                        }
+                    }
+                };
+                hash_parts(&c.parts,&mut h);
+                if let Some(r)=&c.roman {if f.style.show_roman {hash_parts(&r.parts,&mut h);}}
+            }
             if f.style.animation!=0{time.saturating_sub(c.start_ms).clamp(0,260).hash(&mut h);}
         }
     }

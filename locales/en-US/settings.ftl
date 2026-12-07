@@ -738,3 +738,5 @@ settings-lyric-overlay-layout = Layout and timing
 settings-lyric-overlay-actions = Theme files
 settings-lyric-overlay-choose-font = Font family
 settings-lyric-overlay-enable-plugin = Enable the Desktop Lyrics plugin before showing the window.
+settings-lyric-overlay-obs-white = OBS · White sweep
+settings-lyric-overlay-obs-gold = OBS · Golden sweep

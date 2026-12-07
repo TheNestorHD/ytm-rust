@@ -130,6 +130,6 @@ The `streamerbot` permission holds the existing loopback Stream Deck WebSocket a
 
 ### Desktop lyrics (0.4.3 experimental)
 
-The existing playback_control permission and user-triggered on_action restriction also apply to ytm.command("lyrics_show"), ytm.command("lyrics_hide"), ytm.command("lyrics_toggle"), ytm.command("lyrics_theme:2") (0–7), and ytm.command("lyrics_profile:1") (0–3, copy custom OBS slot to desktop). No automatic controls from snapshot events.
+The existing playback_control permission and user-triggered on_action restriction also apply to ytm.command("lyrics_show"), ytm.command("lyrics_hide"), ytm.command("lyrics_toggle"), ytm.command("lyrics_theme:2") (0–9), and ytm.command("lyrics_profile:1") (0–3, copy custom OBS slot to desktop). No automatic controls from snapshot events.
 
 The bundled Desktop Lyrics plugin must be installed and enabled before desktop show/toggle commands can make a native window appear. Its reserved desktop_lyrics capability does not expose arbitrary native window APIs to Lua. Its host-owned layered surface uses no web server. See [desktop lyrics](lyrics-overlays-0.4.3.md).

@@ -61,6 +61,7 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 #lyrics.custom .lyric-row:not([data-role="current"]){--lyric-lit:var(--custom-dim,#aaa);--lyric-dim:var(--custom-dim,#aaa)}
 #lyrics.custom .lyric-row .lyric-word{background:none;color:var(--lyric-lit);-webkit-text-fill-color:var(--lyric-lit)}
 #lyrics.custom.karaoke .lyric-row[data-role="current"] .lyric-word{background-image:linear-gradient(90deg,var(--custom-highlight,#ffda65) var(--sweep,0%),var(--custom-lit,#fff) var(--sweep,0%));color:transparent;-webkit-text-fill-color:transparent;-webkit-text-stroke:0 transparent;-webkit-background-clip:text;background-clip:text}
+#lyrics.custom.karaoke .lyric-row[data-role="current"] .lyric-original:dir(rtl) .lyric-word{background-image:linear-gradient(270deg,var(--custom-highlight,#ffda65) var(--sweep,0%),var(--custom-lit,#fff) var(--sweep,0%))}
 </style>
 </head>
 <body>
@@ -123,9 +124,10 @@ function clearLyrics(){for(const row of rows.values())row.el.remove();rows.clear
 function keyFor(cue){return timeline.key+"|"+cue.index+"|"+cue.start_ms+"|"+cue.text}
 function splitTimed(cue){
   if(Array.isArray(cue.parts)&&cue.parts.length)return cue.parts;
-  // Line-synced sources have no word timestamps. Highlight the entire line
-  // at its true start; never synthesize word-by-word timing.
-  return [{text:String(cue.text||""),start_ms:cue.start_ms,duration_ms:0}];
+  // Custom karaoke profiles use a single visual line sweep when there are
+  // no word timings. Never invent per-word timestamps. Legacy is unchanged.
+  return [{text:String(cue.text||""),start_ms:cue.start_ms,
+    duration_ms:lyricStyle?.karaoke?Math.max(0,cue.end_ms-cue.start_ms):0}];
 }
 function appendWords(el,parts){
   const words=[];
@@ -146,6 +148,8 @@ function syncRoman(row,roman){
   hidden(row.roman,!signature);
   if(signature){
     if(Array.isArray(roman.parts)&&roman.parts.length)row.romanWords=appendWords(row.roman,roman.parts);
+    else if(lyricStyle?.karaoke)row.romanWords=appendWords(row.roman,[{text:String(roman.text),
+      start_ms:row.startMs,duration_ms:Math.max(0,row.endMs-row.startMs)}]);
     else row.roman.textContent=String(roman.text);
   }
   row.needsFit=true;
@@ -181,7 +185,7 @@ function makeRow(cue,key,role,animate){
   const original=document.createElement("div");original.className="lyric-original";original.dir="auto";
   const roman=document.createElement("div");roman.className="lyric-roman";roman.dir="ltr";roman.hidden=true;
   const words=appendWords(original,splitTimed(cue));el.append(original,roman);
-  const row={el,words,roman,romanWords:[],romanKey:"",role,needsFit:true};
+  const row={el,words,roman,romanWords:[],romanKey:"",role,needsFit:true,startMs:cue.start_ms,endMs:cue.end_ms};
   syncRoman(row,cue.roman);
   stage.append(el);
   if(animate){el.getBoundingClientRect()}else{el.style.transition="none"}

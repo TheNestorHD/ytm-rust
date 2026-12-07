@@ -2,7 +2,14 @@
 use serde::{Deserialize, Serialize};
 
 pub const PROFILES: usize = 4;
-pub const PRESETS: u8 = 8;
+pub const PRESETS: u8 = 10;
+/// Matches the browser's half-percent sweep increments. Quantized progress
+/// prevents needless repaints once a segment has finished.
+pub fn sweep_step(time: i32, start: i32, duration: i32) -> u16 {
+    if duration <= 0 { return if time >= start { 200 } else { 0 }; }
+    let elapsed = (i64::from(time) - i64::from(start)).clamp(0, i64::from(duration));
+    ((elapsed * 200 + i64::from(duration) / 2) / i64::from(duration)) as u16
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command { Show, Hide, Toggle, Theme(u8), Profile(u8) }
@@ -72,6 +79,21 @@ impl Style {
             5 => { s.active = [233, 245, 255]; s.highlight = [93, 240, 220]; s.inactive = [149, 171, 194]; s.outline_color = [15, 58, 79]; s.outline = 1.0; s.karaoke = true; s.lines = 2; }
             6 => { s.font = "Consolas".into(); s.bold = false; s.active = [199, 252, 209]; s.inactive = [133, 182, 157]; s.background = [12, 23, 21]; s.background_opacity = 65; s.animation = 0; s.lines = 2; s.size = 32.0; }
             7 => { s.font = "Georgia".into(); s.italic = true; s.bold = false; s.active = [255, 241, 218]; s.inactive = [196, 184, 169]; s.animation = 1; s.size = 36.0; s.lines = 2; }
+            // Append IDs: existing custom themes and integration actions keep their meaning.
+            8 | 9 => {
+                s.font = "Inter".into();
+                s.lines = 2;
+                s.size = 42.0;
+                s.active = [145, 145, 151];
+                s.inactive = [153, 153, 160];
+                s.highlight = if s.preset == 8 { [255, 255, 255] } else { [255, 216, 139] };
+                s.background_opacity = 0;
+                s.outline = 0.5;
+                s.shadow = true;
+                s.karaoke = true;
+                s.animation = 2;
+                s.spacing = 10.0;
+            }
             _ => {}
         }
         s
@@ -233,7 +255,9 @@ mod tests {
     #[test]
     fn commands_validate_ranges_and_presets_keep_timing() {
         assert_eq!(Command::parse("lyrics_theme", Some(7)), Some(Command::Theme(7)));
-        assert_eq!(Command::parse("lyrics_theme", Some(8)), None);
+        assert_eq!(Command::parse("lyrics_theme", Some(8)), Some(Command::Theme(8)));
+        assert_eq!(Command::parse("lyrics_theme", Some(9)), Some(Command::Theme(9)));
+        assert_eq!(Command::parse("lyrics_theme", Some(10)), None);
         assert_eq!(Command::parse("lyrics_profile", Some(4)), None);
         assert_eq!(Command::parse("lyrics_show", Some(1)), None);
         let mut s = Style::default();
@@ -241,6 +265,19 @@ mod tests {
         s.hide_paused = true;
         s.select_preset(5);
         assert_eq!((s.preset, s.offset_ms, s.hide_paused), (5, -300, true));
+    }
+    #[test]
+    fn sweep_is_clamped_and_uses_the_real_segment_duration() {
+        assert_eq!(sweep_step(999, 1000, 1000), 0);
+        assert_eq!(sweep_step(1000, 1000, 1000), 0);
+        assert_eq!(sweep_step(1250, 1000, 1000), 50);
+        assert_eq!(sweep_step(1500, 1000, 1000), 100);
+        assert_eq!(sweep_step(2000, 1000, 1000), 200);
+        assert_eq!(sweep_step(9000, 1000, 1000), 200);
+        assert_eq!(sweep_step(999, 1000, 0), 0);
+        assert_eq!(sweep_step(1000, 1000, 0), 200);
+        assert_eq!(sweep_step(i32::MAX, i32::MIN, i32::MAX), 200);
+        assert!(Style::preset(8).karaoke && Style::preset(9).karaoke);
     }
     #[test]
     fn windows_are_bounded_and_do_not_invent_active_lines() {

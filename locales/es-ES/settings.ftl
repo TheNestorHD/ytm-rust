@@ -629,3 +629,5 @@ settings-lyric-overlay-layout = Diseño y sincronización
 settings-lyric-overlay-actions = Archivos de tema
 settings-lyric-overlay-choose-font = Familia tipográfica
 settings-lyric-overlay-enable-plugin = Habilitá el plugin Letras de escritorio antes de mostrar la ventana.
+settings-lyric-overlay-obs-white = OBS · Barrido blanco
+settings-lyric-overlay-obs-gold = OBS · Barrido dorado

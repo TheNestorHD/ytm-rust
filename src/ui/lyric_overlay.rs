@@ -199,7 +199,144 @@ fn font(ui: &Ui, style: &Style, bold: bool, size: f32, text: &str) -> egui::Font
 struct Fitted {
     main: Arc<egui::Galley>,
     roman: Option<Arc<egui::Galley>>,
+    main_sweep: Vec<SweepSpan>,
+    roman_sweep: Vec<SweepSpan>,
     height: f32,
+}
+
+#[derive(Clone, Copy)]
+struct SweepSpan {
+    start: i32,
+    duration: i32,
+    rtl: bool,
+}
+impl SweepSpan {
+    fn fraction(self, time: i32) -> f32 {
+        f32::from(model::sweep_step(time, self.start, self.duration)) / 200.0
+    }
+}
+
+/// Use provider segments verbatim. Line-synced lyrics get a single visual
+/// sweep across their actual cue interval, not invented timestamps per word.
+fn spans_for(parts: &[crate::plugins::overlay::LyricPart], text: &str, start: i32, end: i32) -> Vec<SweepSpan> {
+    if parts.is_empty() {
+        vec![SweepSpan { start, duration: end.saturating_sub(start).max(0), rtl: crate::bidi::rtl_base(text) }]
+    } else {
+        parts.iter().map(|p| SweepSpan {
+            start: p.start_ms, duration: p.duration_ms, rtl: crate::bidi::rtl_base(&p.text),
+        }).collect()
+    }
+}
+
+// Stable, opaque section tags retain the association between shaped glyphs
+// and provider segments in the galley's mesh. Epaint discards section_index
+// after shaping; colors are preserved. The tags are never painted directly.
+fn segment_tag(index: usize) -> Color32 {
+    Color32::from_rgb(index as u8, 63, 197)
+}
+
+fn tagged_section(job: &mut egui::text::LayoutJob, parts: &[crate::plugins::overlay::LyricPart], text: &str, format: egui::TextFormat) {
+    if parts.is_empty() {
+        job.append(text, 0.0, egui::TextFormat { color: segment_tag(0), ..format });
+    } else {
+        for (i, part) in parts.iter().enumerate() {
+            job.append(&part.text, 0.0, egui::TextFormat { color: segment_tag(i), ..format.clone() });
+        }
+    }
+}
+
+// Split the existing shaped glyph quad at its horizontal fill edge. Keep
+// texel-space UVs so egui normalizes against the FINAL atlas at tessellation.
+// This also preserves italic geometry and avoids painting an alpha edge twice.
+fn sweep_quad(mesh: &mut egui::Mesh, q: &[egui::epaint::Vertex], lo: f32, hi: f32, color: Color32) {
+    if hi <= lo { return; }
+    let interpolate = |a: egui::epaint::Vertex, b: egui::epaint::Vertex, t: f32| egui::epaint::Vertex {
+        pos: a.pos + (b.pos - a.pos) * t,
+        uv: a.uv + (b.uv - a.uv) * t,
+        color,
+    };
+    let i = mesh.vertices.len() as u32;
+    mesh.vertices.extend_from_slice(&[
+        interpolate(q[0],q[1],lo), interpolate(q[0],q[1],hi),
+        interpolate(q[2],q[3],lo), interpolate(q[2],q[3],hi),
+    ]);
+    mesh.indices.extend_from_slice(&[i,i+1,i+2,i+2,i+1,i+3]);
+}
+
+/// Recolor a cached, fully shaped galley with a progressive sweep. Each
+/// segment's visible width is accumulated across wrapped rows; an unsung
+/// row stays dim, a sung row fills from the reading direction.
+fn swept_galley(galley: &Arc<egui::Galley>, spans: &[SweepSpan], time: i32, base: Color32, lit: Color32) -> Arc<egui::Galley> {
+    if spans.is_empty() { return galley.clone(); }
+    let mut bounds = Vec::with_capacity(galley.rows.len());
+    let mut totals = vec![0.0_f32; spans.len()];
+    for row in &galley.rows {
+        let mut widths: Vec<Option<(f32,f32)>> = vec![None; spans.len()];
+        for glyph in &row.glyphs {
+            if glyph.uv_rect.is_nothing() { continue; }
+            let first = glyph.first_vertex as usize;
+            let Some(q) = row.visuals.mesh.vertices.get(first..first+4) else { continue; };
+            let tag = q[0].color.r() as usize;
+            let Some(bound) = widths.get_mut(tag) else { continue; };
+            let lo = q.iter().map(|v|v.pos.x).fold(f32::INFINITY,f32::min);
+            let hi = q.iter().map(|v|v.pos.x).fold(f32::NEG_INFINITY,f32::max);
+            *bound = Some(bound.map_or((lo,hi),|(a,b)|(a.min(lo),b.max(hi))));
+        }
+        for (i, b) in widths.iter().enumerate() {
+            if let Some((lo,hi)) = b { totals[i] += hi-lo; }
+        }
+        bounds.push(widths);
+    }
+    let steps: Vec<_> = spans.iter().map(|s|s.fraction(time)).collect();
+    let mut used = vec![0.0_f32; spans.len()];
+    let mut painted = (**galley).clone();
+    let (mut vertices,mut indices) = (0,0);
+    for (placed, widths) in painted.rows.iter_mut().zip(bounds) {
+        let source = placed.row.clone();
+        let row = Arc::make_mut(&mut placed.row);
+        let mut mesh = egui::Mesh::with_texture(source.visuals.mesh.texture_id);
+        // Our layouts use glyphs only, no background/underline geometry.
+        for (glyph, old) in row.glyphs.iter_mut().zip(&source.glyphs) {
+            glyph.first_vertex = mesh.vertices.len() as u32;
+            if old.uv_rect.is_nothing() { continue; }
+            let first = old.first_vertex as usize;
+            let Some(q) = source.visuals.mesh.vertices.get(first..first+4) else { continue; };
+            let tag = q[0].color.r() as usize;
+            if old.is_color {
+                sweep_quad(&mut mesh,q,0.0,1.0,Color32::from_white_alpha(base.a()));
+                continue;
+            }
+            let Some((lo,hi)) = widths.get(tag).copied().flatten() else {
+                sweep_quad(&mut mesh,q,0.0,1.0,base);
+                continue;
+            };
+            let remaining = totals[tag]*steps[tag]-used[tag];
+            if remaining <= 0.0 {
+                sweep_quad(&mut mesh,q,0.0,1.0,base);
+            } else if remaining >= hi-lo || steps[tag]>=1.0 {
+                sweep_quad(&mut mesh,q,0.0,1.0,lit);
+            } else {
+                let left=(q[0].pos.x+q[2].pos.x)*0.5;
+                let right=(q[1].pos.x+q[3].pos.x)*0.5;
+                let front=if spans[tag].rtl { hi-remaining } else { lo+remaining };
+                let cut=((front-left)/(right-left).max(0.0001)).clamp(0.0,1.0);
+                let (a,b)=if spans[tag].rtl {(base,lit)} else {(lit,base)};
+                sweep_quad(&mut mesh,q,0.0,cut,a);
+                sweep_quad(&mut mesh,q,cut,1.0,b);
+            }
+        }
+        for (i,b) in widths.iter().enumerate() {
+            if let Some((lo,hi))=b { used[i]+=hi-lo; }
+        }
+        row.visuals.glyph_index_start=0;
+        row.visuals.glyph_vertex_range=0..mesh.vertices.len();
+        vertices+=mesh.vertices.len();
+        indices+=mesh.indices.len();
+        row.visuals.mesh=mesh;
+    }
+    painted.num_vertices=vertices;
+    painted.num_indices=indices;
+    Arc::new(painted)
 }
 /// Align every wrapped row around the same horizontal anchor, not just
 /// the bounding box of the widest row.
@@ -211,23 +348,22 @@ fn text_alignment(style: &Style) -> egui::Align {
     }
 }
 
-fn layout_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32, width: f32, size: f32, opacity: f32) -> Fitted {
+fn layout_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, _time: i32, width: f32, size: f32, opacity: f32) -> Fitted {
     let color = (if current { rgb(style.active) } else { rgb(style.inactive) }).gamma_multiply(opacity);
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
     job.halign = text_alignment(style);
     // No arbitrary max_rows: measure all wrapped glyphs, including long words.
     let face = font(ui, style, current && style.bold, size, &cue.text);
-    let fmt = |color| egui::TextFormat { font_id: face.clone(), color, italics: style.italic, ..Default::default() };
-    let timed = current && style.karaoke && !cue.parts.is_empty();
-    if timed {
-        for part in &cue.parts {
-            let color = if time >= part.start_ms { rgb(style.highlight).gamma_multiply(opacity) } else { color };
-            job.append(&part.text, 0.0, fmt(color));
-        }
+    let format = egui::TextFormat { font_id: face, color, italics: style.italic, ..Default::default() };
+    let sweeping = current && style.karaoke;
+    let main_sweep = if sweeping {
+        tagged_section(&mut job,&cue.parts,&cue.text,format);
+        spans_for(&cue.parts,&cue.text,cue.start_ms,cue.end_ms)
     } else {
-        job.append(&cue.text, 0.0, fmt(if current && style.karaoke { rgb(style.highlight).gamma_multiply(opacity) } else { color }));
-    }
+        job.append(&cue.text,0.0,format);
+        Vec::new()
+    };
     job.wrap.break_anywhere = false;
     let painter = ui.painter();
     let mut main = painter.layout_job(job.clone());
@@ -235,19 +371,24 @@ fn layout_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32,
         job.wrap.break_anywhere = true;
         main = painter.layout_job(job);
     }
+    let mut roman_sweep=Vec::new();
     let roman = cue.roman.as_ref().filter(|_| style.show_roman).map(|r| {
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = width.max(1.0);
         job.halign = text_alignment(style);
         job.wrap.break_anywhere = true;
-        job.append(&r.text, 0.0, egui::TextFormat {
+        let format=egui::TextFormat {
             font_id: font(ui, style, false, size * 0.55, &r.text),
             color: rgb(style.inactive).gamma_multiply(opacity), ..Default::default()
-        });
+        };
+        if sweeping {
+            tagged_section(&mut job,&r.parts,&r.text,format);
+            roman_sweep=spans_for(&r.parts,&r.text,cue.start_ms,cue.end_ms);
+        } else { job.append(&r.text,0.0,format); }
         painter.layout_job(job)
     });
     let height = main.size().y + roman.as_ref().map_or(0.0, |r| r.size().y + 2.0);
-    Fitted { main, roman, height }
+    Fitted { main, roman, main_sweep, roman_sweep, height }
 }
 fn fit_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32, area: Vec2, target: f32, opacity: f32) -> Fitted {
     let mut size = target.min(area.y * 0.94).max(2.0);
@@ -295,8 +436,11 @@ fn draw_line(ui: &Ui, rect: Rect, style: &Style, cue: &LyricCue, current: bool, 
         }
         painter.galley(at,g.clone(),Color32::WHITE);
     };
-    draw(&f.main,at);
+    let lit=rgb(style.highlight).gamma_multiply(opacity);
+    let main=swept_galley(&f.main,&f.main_sweep,time,rgb(style.active).gamma_multiply(opacity),lit);
+    draw(&main,at);
     if let Some(roman) = f.roman {
+        let roman=swept_galley(&roman,&f.roman_sweep,time,rgb(style.inactive).gamma_multiply(opacity),lit);
         draw(&roman,egui::pos2(x,at.y+f.main.size().y+2.0));
     }
 }
@@ -353,6 +497,8 @@ fn preset_name(n: u8) -> &'static str {
         0 => tr!("settings-lyric-overlay-minimal"), 2 => "Karaoke",
         3 => tr!("settings-lyric-overlay-cinema"), 4 => "Glass",
         5 => tr!("settings-lyric-overlay-neon"), 6 => "Retro", 7 => "Editorial",
+        8 => tr!("settings-lyric-overlay-obs-white"),
+        9 => tr!("settings-lyric-overlay-obs-gold"),
         _ => tr!("settings-lyric-overlay-dynamic"),
     }
 }
@@ -616,6 +762,52 @@ mod tests {
                     }
                 }
             }
+        });
+        out.textures_delta.clear();
+    }
+    #[test]
+    fn sweep_splits_glyphs_and_respects_word_intervals() {
+        let ctx=egui::Context::default();
+        let mut out=ctx.run_ui(egui::RawInput::default(),|ui|{
+            use crate::plugins::overlay::LyricPart;
+            let cue=LyricCue{index:0,start_ms:1000,end_ms:3000,text:"A B".into(),roman:None,parts:vec![
+                LyricPart{start_ms:1000,duration_ms:1000,text:"A ".into()},
+                LyricPart{start_ms:2000,duration_ms:1000,text:"B".into()},
+            ]};
+            let style=Style::preset(8);
+            let fit=layout_line(ui,&style,&cue,true,1500,400.0,32.0,1.0);
+            assert_eq!(fit.main_sweep.len(),2);
+            let dim=Color32::GRAY;
+            let lit=Color32::WHITE;
+            let before=swept_galley(&fit.main,&fit.main_sweep,900,dim,lit);
+            let during=swept_galley(&fit.main,&fit.main_sweep,1500,dim,lit);
+            let after=swept_galley(&fit.main,&fit.main_sweep,3000,dim,lit);
+            let colors=|g:&egui::Galley|g.rows.iter().flat_map(|r|r.visuals.mesh.vertices.iter().map(|v|v.color)).collect::<Vec<_>>();
+            assert!(colors(&before).iter().all(|c|*c==dim));
+            assert!(colors(&after).iter().all(|c|*c==lit));
+            let mixed=colors(&during);
+            assert!(mixed.contains(&dim)&&mixed.contains(&lit));
+            assert!(during.num_vertices>fit.main.num_vertices);
+            assert_eq!(during.rect,fit.main.rect);
+            // The second word is still dim even while the first glyph is split.
+            let row=&during.rows[0];
+            let last=row.glyphs.iter().find(|g|g.chr=='B').unwrap().first_vertex as usize;
+            assert_eq!(row.visuals.mesh.vertices[last].color,dim);
+        });
+        out.textures_delta.clear();
+    }
+    #[test]
+    fn line_sweep_without_word_timings_is_one_span_across_wrapped_rows() {
+        let ctx=egui::Context::default();
+        let mut out=ctx.run_ui(egui::RawInput::default(),|ui|{
+            let cue=LyricCue{index:0,start_ms:0,end_ms:4000,text:"A first line\nA second line".into(),parts:vec![],roman:None};
+            let style=Style::preset(9);
+            let fit=layout_line(ui,&style,&cue,true,2000,400.0,30.0,1.0);
+            assert_eq!(fit.main_sweep.len(),1);
+            let g=swept_galley(&fit.main,&fit.main_sweep,2000,Color32::GRAY,Color32::WHITE);
+            assert_eq!(g.rows.len(),2);
+            assert!(g.rows[0].visuals.mesh.vertices.iter().any(|v|v.color==Color32::WHITE));
+            assert!(g.rows[1].visuals.mesh.vertices.iter().any(|v|v.color==Color32::GRAY));
         });
         out.textures_delta.clear();
     }

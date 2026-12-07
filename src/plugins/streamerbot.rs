@@ -142,7 +142,7 @@ fn package(references: &[String]) -> Value {
     for (n, name, cmd) in [(18, "Show Desktop Lyrics", "lyrics_show"), (19, "Hide Desktop Lyrics", "lyrics_hide"), (20, "Toggle Desktop Lyrics", "lyrics_toggle")] {
         actions.push(action(n, name, "Controls the desktop lyric overlay; no chat trigger is assigned.", &control(json!({"cmd":cmd}), false), false, references));
     }
-    for (n, name, arg, cmd, max) in [(21, "Set Lyrics Theme", "ytmLyricsTheme", "lyrics_theme", "7"), (22, "Set Lyrics Profile", "ytmLyricsProfile", "lyrics_profile", "3")] {
+    for (n, name, arg, cmd, max) in [(21, "Set Lyrics Theme", "ytmLyricsTheme", "lyrics_theme", "9"), (22, "Set Lyrics Profile", "ytmLyricsProfile", "lyrics_profile", "3")] {
         let body = LYRIC_SELECT.replace("__ARG__", arg).replace("__CMD__", cmd).replace("__MAX__", max);
         actions.push(action(n, name, &format!("Set {arg} to an integer from 0 to {max}; no chat trigger is assigned."), &body, false, references));
     }
