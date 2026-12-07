@@ -93,14 +93,11 @@ struct Entry {
 /// Settings' categories and sections, by their titles. One named as its category opens
 /// that; any other is looked for with Settings' own search.
 /// As Settings titles them, in this run's language: a search for one finds it there.
-fn sections() -> [(&'static str, SettingsTab); 30] {
+fn sections() -> impl Iterator<Item = (&'static str, SettingsTab)> {
     use SettingsTab::*;
-    let mut all = [("", Account); 30];
-    // Each category as itself, then the sections that aren't named as theirs.
-    for (slot, tab) in all.iter_mut().zip(SettingsTab::ALL) {
-        *slot = (tab.label(), tab);
-    }
-    all[18..].copy_from_slice(&[
+    // Derive the category prefix from the actual settings tabs: adding a new
+    // category must never overwrite an existing one with a section entry.
+    SettingsTab::ALL.into_iter().map(|tab| (tab.label(), tab)).chain([
         (tr!("settings-playback-speed"), Playback),
         (tr!("settings-lyrics-timing"), Lyrics),
         (tr!("settings-lyrics-sources"), Lyrics),
@@ -113,8 +110,7 @@ fn sections() -> [(&'static str, SettingsTab); 30] {
         (tr!("settings-network"), Advanced),
         (tr!("settings-storage"), Advanced),
         (tr!("settings-updates"), About),
-    ]);
-    all
+    ])
 }
 
 impl Palette {
@@ -532,11 +528,15 @@ mod tests {
                     crate::i18n::text(Box::leak(id.to_owned().into_boxed_str())) == name
                 })
         };
-        // Every tab is listed as itself, so running it opens the tab.
+        // Every tab appears once as itself, in the same order as Settings.
+        // A section must never overwrite the last tab when the tab list grows.
+        let listed: Vec<_> = sections().collect();
+        let expected: Vec<_> = SettingsTab::ALL.into_iter().map(|tab| (tab.label(), tab)).collect();
+        assert!(listed.starts_with(&expected), "category prefix must follow SettingsTab::ALL");
         for tab in SettingsTab::ALL {
-            assert!(sections().iter().any(|&(name, t)| t == tab && name == tab.label()), "{:?} isn't listed as its own tab", tab.label());
+            assert_eq!(listed.iter().filter(|&&(name, t)| t == tab && name == tab.label()).count(), 1, "{:?} must be listed exactly once as its own tab", tab.label());
         }
-        for (name, tab) in sections().into_iter().filter(|(name, tab)| *name != tab.label()) {
+        for (name, tab) in listed.into_iter().filter(|(name, tab)| *name != tab.label()) {
             assert!(titled(name), "no section titled {name:?} in {:?}", tab.label());
         }
     }
