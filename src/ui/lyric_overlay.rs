@@ -202,7 +202,7 @@ struct Fitted {
     height: f32,
 }
 fn layout_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32, width: f32, size: f32, opacity: f32) -> Fitted {
-    let color = if current { rgb(style.active) } else { rgb(style.inactive) }.gamma_multiply(opacity);
+    let color = (if current { rgb(style.active) } else { rgb(style.inactive) }).gamma_multiply(opacity);
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
     // No arbitrary max_rows: measure all wrapped glyphs, including long words.
@@ -546,6 +546,20 @@ mod tests {
             assert!(!fit.main.elided);
             assert!(fit.height<=area.y+0.1,"{} exceeds {}",fit.height,area.y);
             assert!(fit.main.size().x<=area.x+0.1);
+        });
+    }
+    #[test]
+    fn long_original_and_romanization_fit_together() {
+        let ctx=egui::Context::default();
+        let _=ctx.run_ui(egui::RawInput::default(),|ui|{
+            let cue=LyricCue{index:0,start_ms:0,end_ms:3000,text:"A long lyric with another long line to check the actual measured height".into(),parts:vec![],
+                roman:Some(crate::plugins::overlay::RomanLine{text:"A second reading with several additional words and spaces".into(),parts:vec![]})};
+            let style=Style::default();
+            let area=egui::vec2(320.0,85.0);
+            let fitted=fit_line(ui,&style,&cue,true,1000,area,style.size,1.0);
+            assert!(!fitted.main.elided);
+            assert!(!fitted.roman.as_ref().unwrap().elided);
+            assert!(fitted.height<=area.y+0.1);
         });
     }
     #[test]

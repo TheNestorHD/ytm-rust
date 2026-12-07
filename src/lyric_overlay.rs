@@ -218,6 +218,19 @@ mod tests {
         assert_eq!(p.desktop.preset, 0);
     }
     #[test]
+    fn old_geometry_is_reset_but_custom_styles_are_kept() {
+        let mut p=Prefs::default();
+        p.desktop.active=[1,2,3];
+        p.desktop.offset_ms=-300;
+        p.geometry=Some([100.0,100.0,650.0,180.0]);
+        let mut json=serde_json::to_value(&p).unwrap();
+        json.as_object_mut().unwrap().remove("layout_version");
+        let loaded=Prefs::load(&json.to_string());
+        assert_eq!(loaded.geometry,None);
+        assert_eq!(loaded.desktop,p.desktop);
+        assert_eq!(loaded.layout_version,2);
+    }
+    #[test]
     fn commands_validate_ranges_and_presets_keep_timing() {
         assert_eq!(Command::parse("lyrics_theme", Some(7)), Some(Command::Theme(7)));
         assert_eq!(Command::parse("lyrics_theme", Some(8)), None);

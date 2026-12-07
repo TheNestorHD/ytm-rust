@@ -45,3 +45,5 @@ For synchronized lines written in non-Latin scripts, the overlay displays the or
 ## Experimental 0.4.3 lyric profiles
 
 See [the shared desktop/OBS lyric theme editor](lyrics-overlays-0.4.3.md). Existing browser source URLs remain compatible; the new style slots use browser fragments.
+
+The redesigned editor is on Settings > Plugins > OBS Overlays. Desktop Lyrics is installed separately from Manage plugins. See [layered desktop overlay and fitting tests](lyrics-overlays-0.4.3.md).

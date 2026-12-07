@@ -45,7 +45,7 @@ body.transparent{--bg:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
 #credit a{color:inherit;text-decoration:none}
 
 #lyrics.custom #lyric-stage{border-radius:8px;inset:var(--pad,12px);background:var(--lyric-bg,transparent)}
-#lyrics.custom .lyric-row{top:var(--slot,105%);height:var(--row-height,33%);max-height:var(--row-height,33%);font-size:min(var(--lyric-size),var(--row-font,25vh));font-family:var(--lyric-font),'Segoe UI',Arial,sans-serif;font-weight:var(--lyric-weight,750);font-style:var(--lyric-italic,normal);text-align:var(--lyric-align,center);-webkit-text-stroke:var(--lyric-outline,0px) var(--lyric-outline-color,#000);paint-order:stroke fill;filter:var(--lyric-shadow,none);transform:translate(-50%,-50%) scale(var(--row-scale,1));opacity:0;transition:top var(--lyric-transition,340ms) ease,transform var(--lyric-transition,340ms) ease,opacity var(--lyric-transition,340ms) ease}
+#lyrics.custom .lyric-row{width:calc(100% - 8px);top:var(--slot,105%);height:var(--row-height,33%);max-height:var(--row-height,33%);font-size:min(var(--lyric-size),var(--row-font,25vh));font-family:var(--lyric-font),'Segoe UI',Arial,sans-serif;font-weight:var(--lyric-weight,750);font-style:var(--lyric-italic,normal);text-align:var(--lyric-align,center);-webkit-text-stroke:var(--lyric-outline,0px) var(--lyric-outline-color,#000);paint-order:stroke fill;filter:var(--lyric-shadow,none);transform:translate(-50%,-50%) scale(var(--row-scale,1));opacity:0;transition:top var(--lyric-transition,340ms) ease,transform var(--lyric-transition,340ms) ease,opacity var(--lyric-transition,340ms) ease}
 #lyrics.custom .lyric-row[data-role="current"],#lyrics.custom .lyric-row[data-role="other"]{opacity:var(--row-opacity,1)}
 #lyrics.custom .lyric-row[data-role="exit"]{opacity:0;transform:translate(-50%,-80%) scale(.82)}
 #lyrics.custom.anim-fade .lyric-row{transition-property:opacity}
@@ -156,7 +156,7 @@ function fitRow(row){
   row.el.style.removeProperty("font-size");
   const base=parseFloat(getComputedStyle(row.el).fontSize);
   const maxHeight=row.el.clientHeight-3;
-  const maxWidth=row.el.clientWidth-3;
+  const maxWidth=row.el.clientWidth;
   if(maxHeight<=0||maxWidth<=0){row.needsFit=true;return}
   const contents=()=>{
     const original=row.el.firstElementChild;
@@ -171,7 +171,7 @@ function fitRow(row){
   let size=base;
   for(let i=0;i<10;i++){
     const m=contents();
-    if((m.h<=maxHeight&&m.w<=maxWidth)||size<=2)break;
+    if((m.h<=maxHeight&&m.w<=maxWidth+1)||size<=2)break;
     size=Math.max(2,Math.floor(size*Math.min(.92,maxHeight/Math.max(1,m.h),maxWidth/Math.max(1,m.w))*.96*2)/2);
     row.el.style.fontSize=size+"px";
   }
