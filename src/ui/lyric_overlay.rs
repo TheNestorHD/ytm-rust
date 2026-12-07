@@ -201,10 +201,21 @@ struct Fitted {
     roman: Option<Arc<egui::Galley>>,
     height: f32,
 }
+/// Align every wrapped row around the same horizontal anchor, not just
+/// the bounding box of the widest row.
+fn text_alignment(style: &Style) -> egui::Align {
+    match style.align {
+        0 => egui::Align::LEFT,
+        2 => egui::Align::RIGHT,
+        _ => egui::Align::Center,
+    }
+}
+
 fn layout_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32, width: f32, size: f32, opacity: f32) -> Fitted {
     let color = (if current { rgb(style.active) } else { rgb(style.inactive) }).gamma_multiply(opacity);
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
+    job.halign = text_alignment(style);
     // No arbitrary max_rows: measure all wrapped glyphs, including long words.
     let face = font(ui, style, current && style.bold, size, &cue.text);
     let fmt = |color| egui::TextFormat { font_id: face.clone(), color, italics: style.italic, ..Default::default() };
@@ -227,6 +238,7 @@ fn layout_line(ui: &Ui, style: &Style, cue: &LyricCue, current: bool, time: i32,
     let roman = cue.roman.as_ref().filter(|_| style.show_roman).map(|r| {
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = width.max(1.0);
+        job.halign = text_alignment(style);
         job.wrap.break_anywhere = true;
         job.append(&r.text, 0.0, egui::TextFormat {
             font_id: font(ui, style, false, size * 0.55, &r.text),
@@ -262,9 +274,15 @@ fn draw_line(ui: &Ui, rect: Rect, style: &Style, cue: &LyricCue, current: bool, 
     let inner = rect.shrink(inset.min(rect.height()*0.12));
     let slide = if current && style.animation == 2 { (1.0-phase)*5.0 } else { 0.0 };
     let f = fit_line(ui, style, cue, current, time, egui::vec2(inner.width(), (inner.height()-2.0*slide).max(2.0)), style.size*scale, opacity);
-    let left = |w: f32| match style.align { 0 => inner.left(), 2 => inner.right()-w, _ => inner.center().x-w/2.0 };
+    // A centered egui galley has its local origin at the center, and a
+    // right-aligned galley at the right edge. Don't subtract its width again.
+    let x = match text_alignment(style) {
+        egui::Align::LEFT => inner.left(),
+        egui::Align::RIGHT => inner.right(),
+        egui::Align::Center => inner.center().x,
+    };
     let y = (inner.center().y - f.height/2.0 + slide).clamp(inner.top(), (inner.bottom()-f.height).max(inner.top()));
-    let at = egui::pos2(left(f.main.size().x),y);
+    let at = egui::pos2(x,y);
     let painter = ui.painter().with_clip_rect(rect);
     let draw = |g: &Arc<egui::Galley>, at: egui::Pos2| {
         if style.shadow {
@@ -279,7 +297,7 @@ fn draw_line(ui: &Ui, rect: Rect, style: &Style, cue: &LyricCue, current: bool, 
     };
     draw(&f.main,at);
     if let Some(roman) = f.roman {
-        draw(&roman,egui::pos2(left(roman.size().x),at.y+f.main.size().y+2.0));
+        draw(&roman,egui::pos2(x,at.y+f.main.size().y+2.0));
     }
 }
 fn slots(area: Rect, indices: &[usize], active: Option<usize>, spacing: f32) -> Vec<Rect> {
@@ -564,6 +582,41 @@ mod tests {
             assert!(fitted.height<=area.y+0.1);
         });
         // No renderer in these layout-only tests; explicitly discard texture work.
+        out.textures_delta.clear();
+    }
+    #[test]
+    fn every_wrapped_row_and_romanization_share_the_selected_anchor() {
+        let ctx=egui::Context::default();
+        let mut out=ctx.run_ui(egui::RawInput::default(),|ui|{
+            let cue=LyricCue {
+                index:0,start_ms:0,end_ms:3000,
+                text:"This is a long phrase that wraps across several lines with a short ending.".into(),
+                parts:vec![],
+                roman:Some(crate::plugins::overlay::RomanLine {
+                    text:"Another long reading that also wraps into several rows.".into(),parts:vec![]
+                })
+            };
+            for align in [0,1,2] {
+                let style=Style{align,..Style::default()};
+                let fit=layout_line(ui,&style,&cue,true,1000,150.0,30.0,1.0);
+                for galley in [&fit.main,fit.roman.as_ref().unwrap()] {
+                    assert!(galley.rows.len()>1);
+                    assert!(!galley.elided);
+                    assert!(galley.rows.iter().any(|row|
+                        (row.rect_without_leading_space().width()-galley.rows[0].rect_without_leading_space().width()).abs()>2.0));
+                    for row in &galley.rows {
+                        let rect=row.rect_without_leading_space();
+                        let anchor=match align {
+                            0=>rect.left(),
+                            2=>rect.right(),
+                            _=>rect.center().x,
+                        };
+                        // egui snaps row positions to physical pixels.
+                        assert!(anchor.abs()<=1.0,"alignment {align}: row anchor {anchor}");
+                    }
+                }
+            }
+        });
         out.textures_delta.clear();
     }
     #[test]
