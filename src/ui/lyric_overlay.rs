@@ -2,7 +2,6 @@
 use super::App;
 use crate::lyric_overlay::{self as model, Prefs, Style};
 use crate::plugins::overlay::{LyricLine, LyricCue};
-use crate::tr;
 use egui::{Color32, Rect, Ui, Vec2};
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 
@@ -112,7 +111,7 @@ pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
         if class == egui::ViewportClass::EmbeddedWindow { return; }
         let ctx = ui.ctx().clone();
         let editing = edit_held(key);
-        let id = egui::Id::new("desktop-lyrics-editing");
+        let id = egui::Id::unique("desktop-lyrics-editing");
         if ctx.data(|d| d.get_temp::<bool>(id)) != Some(editing) {
             ctx.data_mut(|d| d.insert_temp(id, editing));
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(!editing));
@@ -138,21 +137,21 @@ pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
             let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), 23.0));
             painter.rect_filled(bar, 0.0, Color32::from_rgb(34, 54, 83));
             painter.text(bar.center(), egui::Align2::CENTER_CENTER, tr!("settings-lyric-overlay-move"), egui::FontId::proportional(12.0), Color32::WHITE);
-            let drag = ui.interact(bar, egui::Id::new("lyrics-drag"), egui::Sense::click_and_drag());
+            let drag = ui.interact(bar, egui::Id::unique("lyrics-drag"), egui::Sense::click_and_drag());
             if drag.hovered() && ctx.input(|i| i.pointer.primary_pressed()) { ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
             let grip = Rect::from_min_max(rect.max - Vec2::splat(21.0), rect.max);
             ui.painter().rect_filled(grip, 2.0, Color32::LIGHT_BLUE);
-            let resize = ui.interact(grip, egui::Id::new("lyrics-resize"), egui::Sense::click_and_drag());
+            let resize = ui.interact(grip, egui::Id::unique("lyrics-resize"), egui::Sense::click_and_drag());
             if resize.hovered() && ctx.input(|i| i.pointer.primary_pressed()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(egui::viewport::ResizeDirection::SouthEast));
             }
             if let Some(credit) = &timeline.credit {
                 let r = Rect::from_min_size(rect.left_bottom() - egui::vec2(0.0, 20.0), egui::vec2(100.0, 20.0));
-                if ui.interact(r, egui::Id::new("lyrics-credit"), egui::Sense::click()).clicked() {
+                if ui.interact(r, egui::Id::unique("lyrics-credit"), egui::Sense::click()).clicked() {
                     ctx.open_url(egui::OpenUrl::new_tab(credit.url.clone()));
                 }
                 if let Some((_, url)) = &credit.submitter {
-                    if ui.interact(r.translate(egui::vec2(100.0, 0.0)), egui::Id::new("lyrics-contributor"), egui::Sense::click()).clicked() {
+                    if ui.interact(r.translate(egui::vec2(100.0, 0.0)), egui::Id::unique("lyrics-contributor"), egui::Sense::click()).clicked() {
                         ctx.open_url(egui::OpenUrl::new_tab(url.clone()));
                     }
                 }

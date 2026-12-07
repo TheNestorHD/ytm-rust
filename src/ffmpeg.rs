@@ -90,9 +90,12 @@ fn unpack(zip_path: &Path, ready: &Path) -> anyhow::Result<u64> {
     let mut archive = zip::ZipArchive::new(BufReader::new(File::open(zip_path)?))?;
     let size = copy_entry(&mut archive, &format!("{ARCHIVE_ROOT}/bin/{EXE}"), &ready.join(EXE), MAX_EXE)?;
     // Preserve the distribution's license, using only known names.
+    // zip 9.x yields Result<Cow<str>, ZipError> for each filename.
+    let candidates = [format!("{ARCHIVE_ROOT}/LICENSE"), format!("{ARCHIVE_ROOT}/LICENSE.txt")];
     let license = archive.file_names()
-        .find(|name| *name == format!("{ARCHIVE_ROOT}/LICENSE") || *name == format!("{ARCHIVE_ROOT}/LICENSE.txt"))
-        .map(str::to_owned)
+        .filter_map(Result::ok)
+        .find(|name| candidates.iter().any(|expected| expected.as_str() == name.as_ref()))
+        .map(|name| name.into_owned())
         .context("FFmpeg archive is missing its license")?;
     copy_entry(&mut archive, &license, &ready.join("LICENSE.txt"), MAX_LICENSE)?;
     let hash = sha256_file(&ready.join(EXE))?;
@@ -206,13 +209,19 @@ mod tests {
 
     #[test]
     fn extracts_only_the_expected_executable_and_license() {
+        for name in ["LICENSE", "LICENSE.txt"] {
+            check_extraction(name);
+        }
+    }
+
+    fn check_extraction(license_name: &str) {
         let scratch = Scratch(std::env::temp_dir().join(format!("ytm-ffmpeg-test-{}", uuid::Uuid::new_v4())));
         fs::create_dir(&scratch.0).unwrap();
         let zip_path = scratch.0.join("test.zip");
         let mut zip = zip::ZipWriter::new(File::create(&zip_path).unwrap());
         for (name, bytes) in [
             (format!("{ARCHIVE_ROOT}/bin/{EXE}"), b"abc".as_slice()),
-            (format!("{ARCHIVE_ROOT}/LICENSE"), b"test license".as_slice()),
+            (format!("{ARCHIVE_ROOT}/{license_name}"), b"test license".as_slice()),
             (format!("{ARCHIVE_ROOT}/bin/ffprobe.exe"), b"not extracted".as_slice()),
             ("../unexpected.exe".to_owned(), b"not extracted".as_slice()),
         ] {
